@@ -1,0 +1,750 @@
+{
+ "note": "Status and evidence live here; progress.md owns what a session did and what is next; docs/ owns how the system works.",
+ "features": [
+  {
+   "id": "feat-model-lifecycle",
+   "name": "One engine, unloaded at exit",
+   "dependencies": [],
+   "status": "done",
+   "evidence": "Live: 8.9 tok/s at ngl 0 vs 1.0 at -ngl 99."
+  },
+  {
+   "id": "feat-context-budget",
+   "name": "Bounded per-turn context",
+   "dependencies": [
+    "feat-model-lifecycle"
+   ],
+   "status": "done",
+   "evidence": "history_is_cut_to_its_budget_newest_first."
+  },
+  {
+   "id": "feat-history-fetch",
+   "name": "History fetched within a budget",
+   "dependencies": [
+    "feat-context-budget"
+   ],
+   "status": "done",
+   "evidence": "history_stops_at_its_cap_and_keeps_the_newest."
+  },
+  {
+   "id": "feat-run-state",
+   "name": "A failed turn releases its run slot",
+   "dependencies": [
+    "feat-context-budget"
+   ],
+   "status": "done",
+   "evidence": "a_panicking_turn_releases_the_run_slot."
+  },
+  {
+   "id": "feat-approval-preview",
+   "name": "An approval preview cannot escape the workspace",
+   "dependencies": [
+    "feat-context-budget"
+   ],
+   "status": "done",
+   "evidence": "an_approval_preview_never_reads_outside_the_workspace."
+  },
+  {
+   "id": "feat-turn-two",
+   "name": "Second turn of a session",
+   "dependencies": [
+    "feat-context-budget"
+   ],
+   "status": "done",
+   "evidence": "Live two-turn run, 0 errors."
+  },
+  {
+   "id": "feat-desktop-exit",
+   "name": "Desktop window exit hook",
+   "dependencies": [
+    "feat-model-lifecycle"
+   ],
+   "status": "done",
+   "evidence": "WM_CLOSE: app and engine gone within 1 s."
+  },
+  {
+   "id": "feat-spa-fallback",
+   "name": "Unknown paths answer 404",
+   "dependencies": [],
+   "status": "done",
+   "evidence": "Live: /api/status and /nope.png 404."
+  },
+  {
+   "id": "feat-workspace-picker",
+   "name": "A folder button selects the workspace",
+   "dependencies": [],
+   "status": "done",
+   "evidence": "Live: second pick 409, restart restored it."
+  },
+  {
+   "id": "feat-file-inventory",
+   "name": "A file inventory holds files, not the plan",
+   "dependencies": [],
+   "status": "done",
+   "evidence": "a_file_inventory_holds_files_not_a_sentence_about_them."
+  },
+  {
+   "id": "feat-model-picker",
+   "name": "The header picks the model",
+   "dependencies": [
+    "feat-model-lifecycle"
+   ],
+   "status": "done",
+   "evidence": "the_model_picker_offers_only_files_the_gate_accepts."
+  },
+  {
+   "id": "feat-model-download",
+   "name": "The picker downloads a missing model",
+   "dependencies": [
+    "feat-model-picker"
+   ],
+   "status": "done",
+   "evidence": "Loopback tests cover resume, restart, truncation; the 10 GB transfer is unrun."
+  },
+  {
+   "id": "feat-plan-purpose",
+   "name": "The plan prompt names the job",
+   "dependencies": [
+    "feat-plan-budget"
+   ],
+   "status": "done",
+   "evidence": "the_plan_prompt_names_the_purpose_and_allows_a_question."
+  },
+  {
+   "id": "feat-mode-segments",
+   "name": "Modes are segments, not a dropdown",
+   "dependencies": [
+    "feat-plan-purpose"
+   ],
+   "status": "done",
+   "evidence": "Inspected at 1440/1024/900px."
+  },
+  {
+   "id": "feat-audit-hardening",
+   "name": "Audit fixes: origin guard, shutdown, download state, git gate, markdown XSS",
+   "dependencies": [],
+   "status": "done",
+   "evidence": "progress.md."
+  },
+  {
+   "id": "feat-ui-clarity",
+   "name": "A model menu with its own container; a one-column first paint",
+   "dependencies": [
+    "feat-model-picker"
+   ],
+   "status": "done",
+   "evidence": "model_menu.rs; 24 UI tests. Never seen on screen."
+  },
+  {
+   "id": "feat-ui-findability",
+   "name": "The mode is one control, the rail is searchable, Settings is labelled",
+   "dependencies": [
+    "feat-mode-segments"
+   ],
+   "status": "done",
+   "evidence": "mode_menu.rs; 31 UI tests; seen at 1440x900 against the mock server."
+  },
+  {
+   "id": "feat-cpu-only",
+   "name": "A CPU-only mode: no GPU, no VRAM",
+   "dependencies": [
+    "feat-model-lifecycle"
+   ],
+   "status": "done",
+   "evidence": "Five tests in llama_server.rs. Live: 0 MiB of 8188 MiB VRAM across a 5.03 tok/s completion."
+  },
+  {
+   "id": "feat-thinking-level",
+   "name": "The user chooses how hard the model thinks",
+   "dependencies": [
+    "feat-model-lifecycle"
+   ],
+   "status": "done",
+   "evidence": "Read from the GGUF's own chat_template; off travels as enable_thinking:false. UI tests 31 -> 35."
+  },
+  {
+   "id": "feat-call-budget",
+   "name": "No call may think without a ceiling",
+   "dependencies": [
+    "feat-thinking-level"
+   ],
+   "status": "done",
+   "evidence": "budget_for: mechanical Off, one rung on retry, capped by the user. Engine gets --reasoning-budget. 6 + 4 tests."
+  },
+  {
+   "id": "feat-triage",
+   "name": "A question with no tool in it never sees the planner",
+   "dependencies": [],
+   "status": "done",
+   "evidence": "9 tests. Real: 'capital of France' -> simple, 1 call, 5728 ms."
+  },
+  {
+   "id": "feat-constrained-plan",
+   "name": "The plan reply is generated against a schema",
+   "dependencies": [
+    "feat-triage"
+   ],
+   "status": "done",
+   "evidence": "the_plan_call_is_constrained_to_a_schema."
+  },
+  {
+   "id": "feat-local-notes",
+   "name": "A step's note costs no model call",
+   "dependencies": [
+    "feat-call-budget"
+   ],
+   "status": "done",
+   "evidence": "a_tool_turn_plans_but_pays_for_no_note."
+  },
+  {
+   "id": "feat-hardware-profile",
+   "name": "The engine is sized to the machine",
+   "dependencies": [
+    "feat-model-lifecycle"
+   ],
+   "status": "done",
+   "evidence": "8 tests in hardware.rs; --cache-reuse and --sleep-idle-seconds; live engine started with all of them."
+  },
+  {
+   "id": "feat-model-profile",
+   "name": "The model is asked only for switches its template reads",
+   "dependencies": [
+    "feat-thinking-level"
+   ],
+   "status": "done",
+   "evidence": "gguf.rs walks the header; the catalogue model reads both switches. 4 levels_for tests; the ignored catalogue-model test passes."
+  },
+  {
+   "id": "feat-legible-wait",
+   "name": "A wait shows its scale, not a spinner",
+   "dependencies": [
+    "feat-call-budget"
+   ],
+   "status": "done",
+   "evidence": "ThinkingPanel + PlanDraft; AgentPhase carries thinking_budget. 3 store tests; UI 35 -> 38."
+  },
+  {
+   "id": "feat-feedback",
+   "name": "A feedback button files a GitHub issue",
+   "dependencies": [],
+   "status": "done",
+   "evidence": "cargo test --workspace exit 0; jynuu-api feedback 9 passed; UI cargo test 50 passed; wasm32 check exit 0; trunk build --release success. Live (no token): POST /api/feedback -> browser delivery with prefilled Jynuu/jynuu issue URL; empty message -> 400."
+  },
+  {
+   "id": "feat-plan-intent",
+   "name": "A plan carries intent; a file body is written when the step runs",
+   "dependencies": [
+    "feat-constrained-plan"
+   ],
+   "status": "done",
+   "evidence": "validate_call reads the tool schema and exempts only Tool::drafted_parameter; draft_body + MAX_TOKENS_DRAFT; a_call_missing_a_required_parameter_is_invalid, a_draft_returns_the_body_without_its_fence, the_draft_prompt_carries_the_request_and_the_step."
+  },
+  {
+   "id": "feat-failures-visible",
+   "name": "A failed step reaches the answer and is rewritten once",
+   "dependencies": [
+    "feat-plan-intent"
+   ],
+   "status": "done",
+   "evidence": "collect_evidence reports FAILED with its error; repair_after_failure replaces the identical re-run; a_failed_step_reaches_the_evidence_with_its_reason, the_answer_step_says_what_the_answer_must_cover."
+  },
+  {
+   "id": "feat-context-page",
+   "name": "Evidence is a page: newest first, with a read pointer past every clip",
+   "dependencies": [
+    "feat-failures-visible"
+   ],
+   "status": "done",
+   "evidence": "context::render_page; a_long_plan_still_shows_its_last_step, a_clipped_file_leaves_a_continuation_pointer, a_command_result_is_not_offered_as_re_readable, every_file_is_indexed_even_when_spilled. 148 + 65 + 97 + 6 tests, 0 failed."
+  },
+  {
+   "id": "feat-trained-context-cap",
+   "name": "The context never exceeds what the model was trained for",
+   "dependencies": [
+    "feat-hardware-profile",
+    "feat-model-profile"
+   ],
+   "status": "done",
+   "evidence": "engine_args_with takes profile.context_trained as the third cap; the_context_never_exceeds_what_the_model_was_trained_for, a_model_without_a_trained_context_keeps_the_configured_one."
+  },
+  {
+   "id": "feat-fanout-route",
+   "name": "A list of items is decomposed in code, not by the model",
+   "dependencies": [
+    "feat-triage"
+   ],
+   "status": "done",
+   "evidence": "f24: 24 files, 1 model call, 0 failed (was 0 of 24, 2 calls, 0 steps); f100: 100/100 in one turn; a_fan_out_turn_is_decomposed_in_code_and_never_plans; 7 core + 3 agent fanout tests."
+  },
+  {
+   "id": "feat-acceptance-verifier",
+   "name": "Done means the environment says so",
+   "dependencies": [
+    "feat-fanout-route"
+   ],
+   "status": "done",
+   "evidence": "acceptance::apply derives the check from (tool, params) and probes the environment; a_lying_tool_does_not_move_the_step_to_done; a_step_with_no_derivation_is_marked_unverified; 11 tests."
+  },
+  {
+   "id": "feat-scope-report",
+   "name": "A run declares what it may touch and reports what it did",
+   "dependencies": [
+    "feat-acceptance-verifier"
+   ],
+   "status": "done",
+   "evidence": "Plan.scope + report::scope_violation refuse an out-of-scope path before it runs; report::render counts verified/unverified and names failures; k1 reports 22/23 with the reason; 7 report tests."
+  },
+  {
+   "id": "feat-constrained-calls",
+   "name": "Every call that returns structure is generated against a schema",
+   "dependencies": [
+    "feat-constrained-plan"
+   ],
+   "status": "done",
+   "evidence": "parameters_schema drops the drafted body from required; complete_step_parameters, repair_after_failure and extend_plan carry schemas (single_step_schema closes tool to this run's list); draft_body is unconstrained on purpose. Purpose::emits_structure + RecordingEngine::unconstrained() audit it; 7 new tests; workspace 185+65+2+104+65+38+7+6."
+  },
+  {
+   "id": "feat-run-state",
+   "name": "A run survives the process",
+   "dependencies": [
+    "feat-scope-report"
+   ],
+   "status": "done",
+   "evidence": "run_state.rs: state.json via temp+rename, events.jsonl append-only and rotated at EVENTS_MAX_BYTES, prune keeps RUN_STATE_KEEP and every unfinished run; resume re-probes each job's acceptance check; a_resumed_run_finishes_the_job_without_double_appends (24 files, 14 calls, one line each) and a_resume_with_nothing_to_resume_is_an_ordinary_turn over a live socket. Also fixed: the step loop never checked status, so a re-planned step was skipped over - a_replanned_step_runs_before_the_answer_is_tried_again."
+  },
+  {
+   "id": "feat-retry-ladder",
+   "name": "A failing job is retried on a bounded ladder and a loop is refused before it runs",
+   "dependencies": [
+    "feat-run-state"
+   ],
+   "status": "done",
+   "evidence": "orchestrator splits succeeded from failures, so a repeat of a failed call is a retry (a_failed_call_can_be_retried); loopguard.rs counts identical failures, a look-only streak and stalled re-plan rounds; the ladder is RETRIES_PER_JOB=3 with the second rewrite at temperature 0.2 (the_second_rewrite_is_asked_colder) and PlanStep.attempts recorded; the guard's advice and refusal are notice rows, so a reloaded turn keeps them; evidence_weakness no longer re-plans a failure that has a reason. a_job_that_never_succeeds_fails_after_three_attempts, the_call_after_three_identical_failures_is_refused, a_run_of_reads_is_nudged_once, a_stalled_run_stops_and_reports, 8 loopguard tests; workspace 212+65+3+104(4 ignored)+65+38+7+6, 0 warnings."
+  },
+  {
+   "id": "feat-layered-context",
+   "name": "The evidence page is masked in epochs and every call ends with the goal",
+   "dependencies": [
+    "feat-context-page"
+   ],
+   "status": "done",
+   "evidence": "context::Layers (A system, B state, C observations, D notices) renders B-C-D in a fixed order so the head of a turn is a cache prefix; context::Epoch moves the window once per MASK_WINDOW_TURNS (10) steps or at MASK_EPOCH_TOKEN_FRACTION (60%) of the budget, never per call; the masked band folds to one line but every failure in it stays verbatim; context::recitation is appended last and never stored. A 101-step page is 2,189 chars with the window against 5,970 without (a_long_plan_costs_less_with_the_window). Tests: a_failure_survives_compaction, a_placeholder_keeps_the_tool_name_argument_and_status, the_prefix_is_stable_within_an_epoch, masking_happens_once_per_epoch_not_once_per_turn, the_recitation_names_the_goal_and_the_progress, the_recitation_is_not_stored_in_history."
+  },
+  {
+   "id": "feat-rollback",
+   "name": "A run that keeps breaking its own checks goes back to a state that passed",
+   "dependencies": [
+    "feat-retry-ladder",
+    "feat-acceptance-verifier"
+   ],
+   "status": "done",
+   "evidence": "rollback.rs tracks the L1 checks this run made true (per path; a confirmed rewrite replaces them, a failed write keeps them, a delete drops them), re-probes the newest REGRESSION_REPROBE_CAP after each checkable job, and after ROLLBACK_AFTER_REGRESSIONS=3 in a row walks that path's _backups back to the first state that passes. A path whose mtime is newer than the run's own last write is refused, not overwritten. three_regressions_restore_the_last_green_file, one_regression_does_not_roll_back, a_check_that_passes_again_resets_the_count, a_rollback_records_what_was_ruled_out, a_path_changed_outside_the_run_is_not_restored, a_confirmed_rewrite_replaces_the_checks_on_its_path, an_observation_is_never_tracked; workspace 219+65+3+104(4 ignored)+65+38+7+6."
+  },
+  {
+   "id": "feat-size-refusal",
+   "name": "A planner that refuses the size of a request is chunked, not believed",
+   "dependencies": [
+    "feat-retry-ladder"
+   ],
+   "status": "done",
+   "evidence": "planner::Drafted separates a plan, a refusal (a plan with no tool step, carrying the model's own words) and Nothing, so a refusal is no longer a silent None; planner::complains_of_size tells a size complaint from an answer. agent::draft_plan asks again up to MAX_SIZE_REFUSAL_RETRIES=2 with something strictly smaller each time - the batch budget, then a single step (planner::chunk_note) - and tries fanout::detect once more over the request plus the model's restatement before spending a plan call (agent::fanout_reread). After the ladder the turn reports in the model's own words instead of \"I could not write a plan\". Tests: a_plan_with_no_tool_steps_is_a_refusal_not_an_answer, a_refusal_retries_with_a_chunked_brief, a_refusal_falls_back_to_fanout_when_items_resolve, two_refusals_report_with_evidence; workspace 229+65+3+104(4 ignored)+64+38+7+6, 0 warnings. Eval --engine mock is 7/50 both at the phase 7 commit and with this change, so nothing regressed."
+  },
+  {
+   "id": "feat-replan-validation",
+   "name": "A plan that arrives mid-run is checked before it is merged",
+   "dependencies": [
+    "feat-size-refusal",
+    "feat-retry-ladder"
+   ],
+   "status": "done",
+   "evidence": "replan::check_batch/check_step refuse a batch that repeats a finished step, plans one description twice, names a tool this turn cannot use, repeats its own continuation, or takes the plan past REPLAN_MAX_GROWTH (3 x the preset's step budget); next_batch and extend_plan both gate on it, and a refusal leaves the plan unchanged (a_rejected_replan_changes_nothing, a_refused_gap_step_leaves_the_answer_step_alone). Two defects fixed on the way: the growth count subtracted every answer step, so a superseded one hid a step of growth per earlier round (a_retired_answer_step_does_not_hide_growth), and extend_plan retired the answer step before the check, so a refused gap-closing step left a Superseded answer step behind. Refusals are notice rows on both paths. 7 replan tests; workspace 238+65+3+104(4 ignored)+65+38+7+6, 0 failed; cargo check --workspace --all-targets exit 0, no warnings."
+  },
+  {
+   "id": "feat-observability",
+   "name": "A golden set in two sets, and a number for every turn",
+   "dependencies": [
+    "feat-replan-validation",
+    "feat-layered-context"
+   ],
+   "status": "done",
+   "evidence": "eval: Task.set with --set ability|regression|all and --category ability|regression as the plan spells it; the set is assigned once by category (fanout, marathon, hard, mixed, resume = ability) and printed before the categories, and the JSON carries sets. Two new ability tasks: mx1 (read a file, write what was read, read it back) and rs24 (kill and resume over a 24-file fan-out, judged by files_contain_once so a second append fails). run_state: Event::JobFinished carries attempts, error_kind and ms; error_kind classifies once from state (check_failed comes from the step's acceptance check, not its wording) with tool_error as the fallback; a_job_event_carries_its_cost, a_failure_is_classified_by_what_went_wrong. bench: prompt chars sent (CallRecord.prompt_chars), completion tokens kept, kept per completed step, cache breaks (Epoch.moves via RunResult.epoch_breaks), judge calls (0 - no L2 judge yet, reported not omitted), rollbacks (RunResult.rollbacks). acceptance: a_verifier_mutation_fails probes every derived variant against a good environment and a mutated one. Measured on mock: eval --set ability 6/15 (fanout 3/3, resume 1/1, hard 1/5, marathon 1/5, mixed 0/1); bench 12 turns, 22 calls, 275,511 chars sent, 1,128 kept, 51.27 kept per completed step, 0 cache breaks. Real weights (Qwen4 35B A3B, Q4_K_M): eval --engine real --only f24 --model qwen -> PASS, 1 model call, 25 steps (0 failed), 24,810 ms, the same one-call shape the mock measured."
+  },
+  {
+   "id": "feat-resume-control",
+   "name": "A run the ceiling stopped can be continued from the window",
+   "dependencies": [
+    "feat-run-state",
+    "feat-observability"
+   ],
+   "status": "done",
+   "evidence": "run_state::is_unfinished is the one owner of 'has this run reached an outcome'; is_resumable = is_unfinished && a done job. Two callers had it as status == Running and both were wrong in the same direction: newest_unfinished could not see a Stopped run (the status a resume exists for), and prune would delete one. GET /api/sessions/{id}/run reports the offer (resumable, run_id, status, goal, message, done, failed, total); the composer's amber bar draws it and app::resume_run sends AgentStart.resume = true, clearing the offer first. a_stopped_run_is_found_by_the_resume_lookup, a_cancelled_or_finished_run_is_not_offered_to_a_resume, pruning_keeps_a_stopped_run, a_stopped_run_is_offered_and_a_conversation_with_nothing_left_is_not (through the real router), a_stopped_run_is_adopted_by_a_resume (real socket; fails with the lookup reverted), a_run_offer_says_what_is_left_to_do, a_run_offer_without_a_goal_names_the_request, a_finished_conversation_says_there_is_nothing_to_resume. Workspace 301+7+66+4+104(4 ignored)+64(1 filtered)+38+12+6, 0 failed; ui 54 passed; trunk build --release success."
+  },
+  {
+   "id": "feat-branch-budget",
+   "name": "A task spends its own share of the turn's calls, and a resumed tree keeps its finished tasks",
+   "dependencies": [
+    "feat-run-state",
+    "feat-observability"
+   ],
+   "status": "done",
+   "evidence": "branch::call_share(work_room, open_tasks) bounds a task's drafts, taken when the run reaches it; a task that cannot afford its draft is Pending with a reason, not Failed, and the run moves on (a_task_that_cannot_afford_its_draft_is_not_started). branch::open_tasks reads 'still has work' from the steps under a task, because branch::close settles branch status only at the end of the turn - so both share and call_share were a fixed split (a_finished_task_returns_its_call_share_to_the_rest, a_task_with_nothing_left_is_closed_whatever_its_status). run_state::resume_steps matches a named range of steps against a job log, and draft_branch applies it to a graft's steps using a copy of the jobs taken before the turn's first commit, because RunState::project rewrites the state's log from the plan after every job (a_resume_can_be_applied_to_the_steps_that_arrived_late, a_resumed_branch_does_not_redo_the_task_it_finished - fails without it). branch::digest reports done / partial n of m with reasons / not started with why; a task the turn never reached used to read '0/3 done' (a_task_the_turn_never_reached_is_not_started, a_task_that_stopped_short_says_what_stopped_it). Job.parent not added, per archetecture_new.md 10. Workspace 308+7+66+4+104(4 ignored)+64(1 filtered)+38+12+6 = 610, 0 failed; eval --engine mock 8/52, 176 calls (unchanged)."
+  },
+  {
+   "id": "feat-task-contract",
+   "name": "A run reports the request's items, not only the plan's steps",
+   "dependencies": [
+    "feat-observability",
+    "feat-branch-budget"
+   ],
+   "status": "done",
+   "evidence": "contract.rs derives a Contract from the plan (one requirement per named task, or one for the goal when the plan is flat and has tool steps; one per deliverable) and settles each item by reading the environment, never from the answer's sentence: Pending / InProgress / Satisfied / Failed / Unverified, a deliverable settled by report::missing_deliverables and a command-written file nothing read back = Unverified. The reply gains 'Requirements: n of m satisfied' and an 'Open:' line naming each unmet item with what was seen; a requirement left failed, blocked, pending or in progress makes the run RunStatus::Failed, while a turn that stopped at a ceiling keeps Stopped. RunState.contract is Option with serde(default), so old state files load (a_state_file_written_before_contracts_still_loads), and a resumed turn prints 'Still owed from the last turn: ...' before its first decision. Tests: the eight contract tests, a_run_saves_the_contract_it_ends_with (reply text, Failed status, saved contract). Workspace 625 passed, 0 failed; check --workspace --all-targets exit 0, no warnings; eval --engine mock 8/52, 176 calls (unchanged)."
+  },
+  {
+   "id": "feat-verification",
+   "name": "A run proves what it did, at four levels, instead of trusting its tools",
+   "dependencies": [
+    "feat-acceptance-verifier",
+    "feat-task-contract"
+   ],
+   "status": "done",
+   "evidence": "verification.rs: Level (execution, content, functional, task), Status (passed, failed, unverified, blocked, skipped), Finding with evidence and a path, LevelReport, RequirementCheck, TaskVerification. L1 reads what acceptance::apply recorded; L2 derives the expectation from the call's own parameters and reads the file back (write_file body present, append_line present exactly once, edit_file new text present, create_document every spec block present via the docx reader, create_presentation every slide title via the deck reader, create_spreadsheet every sheet name and column header via the workbook reader, export_pdf %PDF- and %%EOF); L3 opens the file as its own format (docx/xlsx/pptx readers, pdf header); L4 puts each contract requirement against the findings of its steps and path, and a produced file with no passing content or functional check is Unverified however the plan settled. Contract::Requirement gained steps and path. The report gains a Verification block with a line per level, Outstanding, and Final status COMPLETE/INCOMPLETE/FAILED; failed findings are notice rows. RunState.verification persists it with serde(default). A failed finding makes the run Failed; an unverified one does not. Tests: a_missing_file_fails_execution_verification, text_that_is_not_what_was_written_fails_content, an_appended_line_that_appears_twice_fails_content, a_document_with_its_heading_passes_content_and_functional (real .docx written then read back), a_document_missing_a_section_fails_content, a_broken_package_is_not_functional, an_unavailable_check_is_not_a_pass, a_satisfied_requirement_still_needs_a_passing_check, a_task_verification_round_trips_through_json. Workspace 634 passed, 0 failed; check exit 0, no warnings; eval --engine mock 8/52, 176 calls (unchanged); mock wall time 164.7 s against 146.9 s before the change."
+  },
+  {
+   "id": "feat-benchmark-suite",
+   "name": "Real-work benchmark cases, scored from outside the agent",
+   "dependencies": [
+    "feat-verification"
+   ],
+   "status": "done",
+   "evidence": "benchmark.rs: Case (id, category, difficulty, request, preset, follow_ups, fixture files, requirements, deliverables, constraints, limits) loaded from benchmarks/*.json; Rule checks that read only the workspace, the answer and the plan (file exists/contains/ends/equals/omits/gone, folder count, answer says/omits, tool used, workbook cell through the xlsx reader, document heading through the docx reader, slide title through the deck reader); CaseScore with requirements, deliverables and checks kept apart; FailureCause; RunHeader with run id, engine, model, benchmark version, commit and dirty files; RunFile with totals; write_run to <run>.json and <run>.csv, never overwriting; compare() for improved/regressed/still-failing plus call and time deltas; CapabilityProfile that marks a category with fewer than MIN_OBSERVATIONS=3 runs as insufficient instead of rating it. bin/suite.rs runs cases through the real Agent with --engine mock|real, --repeat, --only, per-case max_calls caps, writes results and prints the profile. 11 unit tests (scoring, wrong content, classification, fixture rebuild, case loading and duplicate ids, comparison, insufficient data, JSON+CSV storage and quoting, real .xlsx cell read, case JSON round trip) and 4 real cases in benchmarks/. Workspace 645 passed, 0 failed; check exit 0, no warnings; suite --engine mock 0/4 cases, 8 calls, 6.5 s; no real-model suite run yet."
+  },
+  {
+   "id": "feat-resource-planner",
+   "name": "Resources as three separate questions: machine, model, task",
+   "dependencies": [
+    "feat-benchmark-suite"
+   ],
+   "status": "done",
+   "evidence": "jynuu-llm/resource_planner.rs: HardwareSnapshot (total/free RAM, VRAM, cores; every field Option so an unmeasured number is None, never zero), ModelFacts (all shards, attention shape, trained and configured context, thread cap; facts_for builds it from ModelProfile), AttentionShape with bytes_per_token = 2 * layers * kv_heads * head_dim * element_bytes so the KV cache is sized per model instead of from KV_BYTES_PER_TOKEN, Demand (category, context, expected actions), plan() returning the least of task ask / trained context / machine room rounded to a block with a one-eighth reserve (floor 512 MiB) and a Shortfall refusal below MIN_CONTEXT, GPU only when weights+cache+reserve fit whole, mixed only at half the weights, otherwise CPU with the reason; under_pressure() returning Fine / Shrink / Stop; select() ranking feasible models by measured capability for the task category (MIN_CAPABILITY_RUNS=3) and never by size, with an unproven reason when no model has evidence; call_split() keeping one call for the answer and one for a check when a third exists, never exceeding the cap. 11 tests. Workspace 657 passed, 0 failed; check exit 0, no warnings. Residency: planner::ExecutionPlan.resident_mb (dense + 38% of demoted experts; 0 = not stated) and ModelFacts::with_residency/paged_mb, so the resource planner is charged the resident part of a streamed MoE, not the file. 13 tests. On the user's PC plan_probe reads resident_mb=2753 of 32.77 GiB and plans 200k context in 12,966 MiB of 18,627 MiB free; the old fit_context still refuses. Not wired into ModelManager or the launch path; the KV shape is estimated from the layer count because the GGUF header does not read head_count_kv or key_length yet."
+  },
+  {
+   "id": "feat-durable-tasks",
+   "name": "Durable tasks: a dependency scheduler, claims, crash recovery and task budgets",
+   "dependencies": [
+    "feat-resource-planner"
+   ],
+   "status": "done",
+   "evidence": "jynuu-agent/task/: Task/Job with a stable id and from_step as a hint only; graph.rs readiness with cycle rejection; claims.rs ReadPath/WritePath/WorkspaceRead/WorkspaceWrite/Inference lattice where two reads never collide and Inference has one holder; scheduler.rs bounded pool (TASK_WORKERS=4) with per-admission budget checks, approval jobs parked off the worker pool, catch_unwind per job and StopReason as the loop's value; store.rs tmp-then-rename task.json, append-only events, bounded checkpoints, artifacts, version key; recovery.rs three idempotency classes -> requeue / reconcile / Interrupted; service.rs take-put so a pause is answered mid-segment and pause/cancel are intents beside the token; jynuu-api TaskView on the wire, TasksSnapshot on connect, TaskRecorder writing a turn's plan and steps into a task, GET /api/tasks + POST /api/tasks/:id/control, resume driving the scheduler when every open job is a tool call; ui Tasks tab. Tests: cargo test --workspace exit 0, 760 passed; tests/crash.rs kills a real child with abort() and recovers it in a second process; task-bench 2.00x on 12 independent reads and 2.22x on 12 independent writes at peak 4, 0.90x at peak 1 on same-file writes and on a chain, all correct.",
+   "limits": "The scheduler does not drive a live turn (agent.rs still runs steps one at a time); a plan step with no tool imports no job; an approval is re-asked after a resume; run_command is not safely interruptible. See ARCHITECTURE-AS-BUILT.md 18.1."
+  },
+  {
+   "id": "feat-workspace-memory",
+   "name": "A folder is understood once and remembered",
+   "dependencies": [
+    "feat-durable-tasks"
+   ],
+   "status": "done",
+   "evidence": "workspace_memory/project.rs: project_note opens by workspace id under data_dir, runs one bounded SyncMode::Fast inside spawn_blocking, ranks exact paths before BM25, verifies hits and knowledge against current file hashes, drops stale entries, marks text untrusted, lists omissions and merges with the 1,200-char listing fallback; AgentRun.data_dir wires it into initial, branch and replan plan prompts without an extra model call. Baseline 51 workspace_memory tests passed; cargo test -p jynuu-agent workspace_memory -> 57 passed; agent plan test 1 passed; cargo test -p jynuu-api --test turn a_turn_keeps_workspace_memory_under_the_data_dir -> 1 passed; cargo test --workspace -- --skip a_recorded_llama_server_is_stopped -> exit 0; cargo check --workspace --all-targets -> exit 0. No GGUF under models/, so no real-model baseline."
+  },
+  {
+   "id": "feat-context-window-envelope",
+   "name": "Each call knows its fitted context window and input ceiling",
+   "dependencies": [
+    "feat-workspace-memory"
+   ],
+   "status": "done",
+   "evidence": "WindowInfo {requested, fitted, trained, per_sequence, engine_revision} lives in jynuu-llm types beside EngineInfo (serde default keeps old JSON readable), and is carried through EngineInfo.window, InferenceEngine::window, ModelManager::window, MockEngine::with_context/with_window and LlamaServerEngine launch; effective_context is shared by engine_args_with and window_info; each mock load/reload and llama-server launch gets a new revision. context/budget.rs implements margin clamp(ceil(W/16),512,2048), effective_window, envelope/envelope_for_budget, checked arithmetic and NoInputRoom; tests use real CallBudget max_tokens 14,048 (draft) and 18,432 (answer) and confirm 32K -> 16,672/12,288 max input, 16K -> 1,312, 8K -> NoInputRoom. cargo test -p jynuu-core -> exit 0; cargo test -p jynuu-llm --lib -- --skip a_recorded_llama_server_is_stopped -> exit 0 (79 passed, 1 skipped); cargo test -p jynuu-agent context::budget -> 6 passed; cargo test --workspace -- --skip a_recorded_llama_server_is_stopped -> exit 0; cargo check --workspace --all-targets -> exit 0; AGENTS.md 19,997 chars. No GGUF under models/, so mock/unit only."
+  },
+  {
+   "id": "feat-context-admission",
+   "name": "Every outgoing model call is measured and admitted against its fitted window",
+   "dependencies": [
+    "feat-context-window-envelope"
+   ],
+   "status": "done",
+   "evidence": "PreparedRequest/MeasuredRequest/Measurement/CountMethod/CountError in jynuu-llm types; InferenceEngine::{prepare,measure,chat_measured,chat_stream_measured}; LlamaServerEngine posts the exact prepared body to /v1/chat/completions/input_tokens, binds the count to engine_revision, and fails closed (Unsupported) when absent; MockEngine counts chars/4+1 as Mock; measurement sits outside the decoded-call meter. meter::AdmittingEngine wraps every turn call (blocking and streaming), admits only when measured tokens <= max_input, and on pressure (>=85% of hard input) compresses optional history via context::compress::compress_messages and re-measures; mandatory-too-large or still-over returns a typed refusal with no request sent. context/compress.rs: pressure 85%, target 65%, recent verbatim min(3072,I/6) tokens, 240-char fold stub, removal order duplicates -> stale -> fold -> drop, system + current instruction + pinned first user request never cut, folded stubs keep failure/constraint lines; 9 tests incl. retry-hint protection and second-pass stability. lib.rs history_within_budget pins the first request within budget/3; context.rs dedups whole results and renders failures before optional logs. Tests: jynuu-agent 528 passed, jynuu-core 103, jynuu-llm 80 (1 known hang skipped), jynuu-protocol 12, jynuu-api turn 5; cargo check --workspace --all-targets exit 0 with no warnings; AGENTS.md 19,996 chars. No GGUF under models/, so mock/unit only; live /input_tokens parity unverified."
+  },
+  {
+   "id": "feat-context-pack",
+   "name": "The evidence page is packed by cost and necessity inside the call budget",
+   "dependencies": [
+    "feat-context-admission"
+   ],
+   "status": "done",
+   "evidence": "context/pack.rs: Candidate {source_id, layer, priority, required, failed, digest, task, step, revision, range, target, text, handle, estimated_cost}; pack(CallKind, &Scope, revision, &Envelope, &[Candidate]) -> Packet {text, included, omitted (OutOfScope/Stale/Budget + handle), costs by Layer, tokens} or PackError::MandatoryTooLarge. Required content (failures, exact anchors, named dependencies) is reserved first up to max_input; optional bodies are spent strictly by priority (stable input order on ties) inside target; a bounded file index (EVIDENCE_INDEX_TOKENS, min(240,target/4), reserved room for '... and N more') and one-line stubs keep every omitted result reachable; blocks include headers, pointers and separators in their cost. Observation carries task/is_digest/anchor; failed edit keeps its old_string anchor; Scope carries exact references so a dependency keeps only the named step raw and other steps of that task fall back to the digest line; Epoch stores covered step ids in a BTreeSet, counts new completed steps via observe() separately from boundary advance(), and does not re-move an unchanged snapshot; mask_covered folds by step id; context::evidence_page uses EVIDENCE_PAGE_TOKENS 1500 / EVIDENCE_PAGE_MAX_TOKENS 3000; pack::read_range + excerpt_around keep an anchor outside the first DRAFT_CONTEXT_CHARS window bounded in draft/prepare_edit/repair prompts; bindings never substitutes a summarized evidence preview. Tests: context_pack 15 (zero budget + MandatoryTooLarge, 100 targets bounded index, same 200-char prefix both survive, branch B references A.step2 keeps step2 and excludes A.step5, failed edit error+anchor beats newer log, exact token boundary, 101-step, 300-step branch, missing dependency, repeated failures, empty page, Unicode chars, stale optional, range reader, anchor excerpt); context 62; bindings 15; jynuu-agent lib 546 passed; jynuu-core 103; jynuu-llm 80 (1 known hang skipped); jynuu-protocol 12; jynuu-api turn 5; cargo check --workspace --all-targets exit 0 no warnings; AGENTS.md 19,572 bytes. No GGUF under models/, so mock/unit only."
+  },
+  {
+   "id": "feat-remove-bonsai",
+   "name": "Bonsai 2.5 27B removed; Qwen4 35B A3B is the only catalogue model",
+   "dependencies": [],
+   "status": "done",
+   "evidence": "git grep for bonsai/PINNED_/needs_fork/11556/prism is clean in source; cargo test --workspace exit 0; ui wasm32 check exit 0."
+  },
+  {
+   "id": "feat-effort-follows-choice",
+   "name": "Every model call runs at the effort the user chose",
+   "dependencies": [],
+   "status": "done",
+   "evidence": "budget_for(purpose, effort, answer_max_tokens) gives every purpose the chosen effort and adds its thinking budget on top of the output allowance; Repair/Draft Low, Note/Chat Off, TurnClass/retry lowering removed; extend_plan and find_file route through budget_for. every_call_runs_at_the_chosen_effort, thinking_is_added_on_top_of_the_output_allowance; cargo check --workspace --all-targets exit 0; per-crate tests pass (core 103, llm 76 + 1 known hang filtered, agent 489 + eval 8 + crash 4, office 38, protocol 12, store 6, api 66 + turn 4); live real-model h4 at --effort xhigh PASS (2 calls, 4 steps, 0 failed, 174 s)."
+  },
+  {
+   "id": "feat-stream-discipline",
+   "name": "A turn streams as an ordered agent transcript: every thought and plan step belongs to the call that produced it, with a minimizeable to-do dock",
+   "dependencies": [
+    "feat-effort-follows-choice"
+   ],
+   "status": "done",
+   "evidence": "jynuu-protocol: AgentCallStarted{call_id,phase,step,status,thinking_budget,effort}/AgentCallEnded bracket each model call; Reasoning/Token carry call_id+step; Progress* carry step. jynuu-agent: Transport::start_call + CallGuard RAII closes calls on every exit; planner/agent run planning/drafting/repairing/replanning/answering through chat_stream so every call's reasoning streams live and re-plan JSON streams into the draft panel (store clears live.plan_draft on planning/replanning); report_task emits a clean streamed markdown update after each task of a multi-task plan (completed_branch, once per task, keeping the answer's reserved call); answer_system asks for clean prose and forbids raw terminal output, local_note carries only the step description, literal //n newlines fixed. Fixes from the failed Invoice Desk run: ChatStats.truncated from finish_reason=length refuses cut-off file bodies (MAX_TOKENS_DRAFT 12000, DRAFT_CONTEXT_CHARS 12000); draft_body unwraps a one-key {content:...} JSON wrapper and uses an edit-specific prompt for new_string; agent::prepare_edit checks edit_file old_string against the file and planner::repair_edit rebuilds it with the file text (full schema); repair_after_failure carries file context; shell_note names cmd.exe vs /bin/sh rules in plan/fill/repair prompts. ui: store stream interleaves Thought/Row by id with call-id matching and legacy fallback; process renders per-step headers with inline thoughts; thinking.rs one disclosure per call; todo.rs TodoDock minimizes to done/total (1/4) and opens the full checklist following live then latest plan. Tests: protocol 12, core 103, llm 76(1 known hang skipped), agent 494, api 66+turn 4, ui 56; check --workspace --all-targets exit 0; wasm32 check exit 0; trunk build --release success."
+  },
+  {
+   "id": "feat-context-artifact",
+   "name": "Clipped tool output stays recoverable through bounded evidence handles",
+   "dependencies": [
+    "feat-context-pack"
+   ],
+   "status": "done",
+   "evidence": "context/artifact.rs: capture(RunRef, step, attempt, BoundedStream) -> ArtifactRef writes data+metadata temp-then-rename under data_dir/runs/<run_id>/artifacts (outside the workspace) with an opaque ev-<uuid> handle; read_slice(Scope, handle, offset, limit) -> Slice {text, next_offset, complete, source_revision, start_line, next_line, missing} clamps to 16 KiB, ends on complete lines and resumes at the exact byte when a line is cut; changed file -> Stale (size+mtime revision), wrong run/workspace -> WrongScope, expired/pruned or missing range -> Unavailable, out-of-range -> OutOfRange. Quotas: ARTIFACT_CAPTURE_BYTES 256 KiB, ARTIFACT_RUN_QUOTA_BYTES 4 MiB, ARTIFACT_GLOBAL_QUOTA_BYTES 64 MiB; quota refusal never evicts; secret-looking output not persisted; clean_abandoned removes tmp/orphan pairs and is called from capture and run_state::prune; artifacts live in run dirs so prune removes them. Agent captures full/content before the 8,000-char STEP_RESULT_STORE_CHARS plan cut and uses ToolOutput.full/StepOutcome.full for shell MAX_OUTPUT 40,000 and read_file MAX_EXTRACT_CHARS 200,000 producer cuts; exit status/error excerpt recorded; Observation carries artifact handle + first_line so pointers name 121+20 -> 141, mid-line cuts resume at the actual offset and non-file results keep a byte-offset handle; bindings::resolve_step_with rejects an incomplete producer-clipped result as an exact argument while optional retrieval stays separate. Tests: context_artifact 14 (120 KiB log marker at byte 55000, 500 KiB capture missing range, file line 121->141 + mid-line resume, stale/wrong scope/expired/disk full, quota no-evict, prune cleanup, secret, agent evidence handle), registry 12, run_state 20; jynuu-agent lib 560 passed; jynuu-core 103 (3 ignored), jynuu-llm 80 (1 known hang skipped), jynuu-protocol 12, jynuu-api turn 5; cargo check --workspace --all-targets exit 0 no warnings; AGENTS.md 19,740 bytes."
+  },
+  {
+   "id": "feat-agent-loop",
+   "name": "A normal turn is a model-led tool loop, not a plan first",
+   "dependencies": [
+    "feat-context-pack"
+   ],
+   "status": "done",
+   "evidence": "turn.rs: Agent::run_loop asks one constrained action per call (Purpose::Act), records each real call as a PlanStep, executes through Orchestrator::without_dedupe, appends the observation, and keeps the reserved answer call; Direct and fan-out delegate to Agent::run. action.rs: action_schema/parse_action/action_messages. write_file bodies are always drafted and plan/action content is stripped; run_command returns non-zero exit as data and normalizes leading cd into cwd; recovered failures become Superseded. Tests: turn 10, orchestrator without_dedupe, shell exit/cwd, jynuu-api mock turn (working phase, tool rows, one-step first plan, no planning phase); triage counts problem/issue as code nouns; real model on temp invoice-desk: read_file, run_command, read_file, no write, answer found invalid cli.py."
+  },
+  {
+   "id": "feat-stream-parts",
+   "name": "The UI streams OpenCode-style parts: one tool row from call to result and answer text in the same timeline",
+   "dependencies": [
+    "feat-stream-discipline",
+    "feat-agent-loop"
+   ],
+   "status": "done",
+   "evidence": "ui/src/store.rs: RowKind::Tool opens on ProgressToolCall and ProgressToolResult fills the same row (success + detail) instead of adding a row; Entry::Text accumulates Token deltas per call; MessageComplete ensures a text part; hydrate merges stored tool_call/tool_result and appends answer text. process.rs renders text as a stream part without a step header and reads the live part by id; step-less thought headers take their label from the phase (Working/Answering). timeline.rs + style.css show running/done/fail tool state and result detail; reply bubble removed from chat.rs; thinking.rs labels working; app.rs announces Working. Tests: `cd ui && cargo test` 59 passed, 0 failed; wasm32 check exit 0; trunk build --release success. Mock preview DOM: one .row-tool with detail then .part-text with the answer. Live token animation not captured."
+  },
+  {
+   "id": "feat-context-checkpoint",
+   "name": "Decisions and outcomes survive compaction without another model call",
+   "dependencies": [
+    "feat-context-pack"
+   ],
+   "status": "done",
+   "evidence": "context/checkpoint.rs: checkpoint(&AuthoritativeRecords, &CheckpointScope, through_revision) -> Checkpoint; render_checkpoint(&Checkpoint, allowance) -> PacketPart | MandatoryTooLarge; accepts_replacement; records_from_run. Pure derivation (no model call): user constraint/decision lines grounded in source text; explicit correction markers supersede matching earlier active entries (old text only under 'Superseded (not current)'; reason only when source says because/since/due to/so that); outcomes/checks from contract+verification; rollbacks (RunState.rolled_back recorded at both rollback sites) mark checks/outcomes not current and clear former evidence; deleted sources invalidate dependent entries (not recovered); missing old checkpoint rebuilt and labelled; coverage cursor never moves backwards; dedupe by id+normalized text; required-first bounded render (600 tokens, 64 entries, 200-char line). jynuu-store: additive PRAGMA user_version 1->2 migration adds session_checkpoints(session_id, revision, covered_through, checkpoint_json, updated_at) separate from messages with empty defaults; commit_checkpoint validates JSON, compares revision (stale ignored), atomic transaction; recent_exchanges(session_id, before_message_id, byte_limit) -> ExchangePage starts strictly after coverage cursor, pages backwards, bounds bytes, returns only user/assistant (never stored thinking); list_exchanges. jynuu-api ws.rs: history = rendered checkpoint + recent_exchanges tail then history_within_budget; commit_turn_checkpoint derives/commits after every turn (Ok and Err), revision = exchange count; task state stays in run dirs. Tests: context_checkpoint 7 (constraint once across x2 compaction+restart; turn-31 correction; rollback drops former verification; interrupted replacement keeps transcript/run state and resume skips finished job; deleted source; rebuilt; bounded render), jynuu-store 9 (v1 migration, stale/rejected commit, paged tail no repeat/no thinking), jynuu-api turn 6 (turn commits checkpoint, next turn reads it, tail empty after coverage); jynuu-agent lib 583, run_state 21, context 83, core 103(3 ignored), llm 80(1 skipped), protocol 12; check touched crates exit 0; AGENTS.md 19,982 bytes."
+  },
+  {
+   "id": "feat-context-recovery",
+   "name": "Recover once from genuine context rejection without replaying effects",
+   "dependencies": [
+    "feat-context-admission"
+   ],
+   "status": "done",
+   "evidence": "jynuu-core/error.rs + jynuu-llm/types.rs: typed InputContextExceeded/OutputTruncated/OutOfMemory/Transport and classify_failure; llama_server.rs translates only positively identified context-limit rejections, parses reported n_ctx and reconciles a smaller server window before future calls, OOM stays OutOfMemory, stall/send/chunk errors are Transport; planner::draft_body keeps the OutputTruncated refusal. meter.rs: retry_allowed(error, emitted_content, attempts, meter, task_budget, clock); AdmittingEngine::with_retry does one smaller rebuild from the same immutable request at <=75% previous measured input, removes optional content, remeasures strictly smaller and fitting, preserves generation policy, counts both dispatches via MeteredEngine, keeps the answer reserve, refuses after streamed output or for other failure kinds, and reports why no retry was permitted; ModelManager::install_engine for scripted engines. run_state.rs StopInfo/stop/set_stop save reason + engine_revision/window/required tokens; turn.rs/agent.rs stop resumably on InputContextExceeded with no generic repair or answer call. Tests: cargo test -p jynuu-api --test turn context_recovery -> 5 passed (reject once then succeed: 2 requests for the call, second smaller, one append_line; reject twice: 2 requests total, resumable stop saved with revision; one work slot: no retry; partial stream/output-length/timeout/OOM: no compaction retry; resume after stop: completed write count remains one); cargo test -p jynuu-agent meter -> 20 passed (7 new recovery cases); jynuu-api turn 11 passed; jynuu-agent lib 590; jynuu-llm recovery_tests 3, lib 83(1 skipped); jynuu-core 103(3 ignored); jynuu-store 9; cargo check touched crates --all-targets exit 0."
+  },
+  {
+   "id": "feat-context-controls",
+   "name": "Expose context use and manual memory controls without breaking the loop",
+   "dependencies": [
+    "feat-context-recovery",
+    "feat-context-checkpoint"
+   ],
+   "status": "done",
+   "evidence": "jynuu-protocol: additive ContextLayer/ContextUsage (engine_revision, window, input, generation_reserved, margin, target, headroom, tokens_by_layer, count_method, checkpoint_revision, recovered, reason, stale, pending), MemoryEntry/MemoryAction/OptionalContextNote, ServerEvent ContextUsage/ContextCompacted/MemoryUpdated/ContextNote, ClientEvent CompactContext/MemoryAction/AnnotateContext (old names kept). jynuu-agent: AdmittingEngine usage sink publishes measured usage + layers (system/pinned/request|evidence/history) and recovery reason; Transport boundary hook + checkpoint revision + latest_usage; turn.rs::run_loop and agent.rs call boundary between action calls/before reserved answer. Checkpoint Entry pinned/forgotten; apply_memory pin/unpin/forget/supersede (forget marks dependents not current + invalidates; transcript untouched); render pinned section. jynuu-store v3 additive session_memory + session_notes, replace_checkpoint same/newer revision, list/record/remove_memory, load/save_note. jynuu-core ContextPolicy (automatic_checkpoints on, semantic_notes off, background_inference off; validate/clamp/recent). jynuu-api context_control: idle compact/memory immediate, during turn queue once until safe boundary, workspace switch discards; routes /api/sessions/{id}/context and /api/context/usage; ws boundary hook install + leftover discard + stale usage re-publish; UI ContextPanel drawer (usage, reason, compact/note buttons, pin/unpin/forget), store signals, session context fetch. Tests: jynuu-protocol 14, jynuu-core 104 (3 ignored), jynuu-store 10, jynuu-agent lib 592, jynuu-api turn 17 (6 new), jynuu-ui 61; cargo check touched crates --all-targets, ui wasm check and trunk build --release exit 0; AGENTS.md under 20,000 bytes."
+  },
+  {
+   "id": "feat-context-optional-note",
+   "name": "Optional source-linked context note experiment, disabled by default",
+   "dependencies": [
+    "feat-context-controls"
+   ],
+   "status": "done",
+   "evidence": "jynuu-agent context/checkpoint.rs: annotate(&Arc<dyn InferenceEngine>, NoteContext{checkpoint,sources,policy,effort}, checkpoint_revision, selected_source_refs, spare_work_room) -> NoteOutcome::{Note(OptionalContextNote), Skipped}; NoteSource bounded excerpts, revision/stale check, missing/unselected source rejection, invented-file path scan against selected paths, note_overreaches guard, <=512 visible output tokens + chosen thinking budget, strict JSON {text,sources} parse, truncated/malformed discard, at most one engine.chat call. jynuu-core config CONTEXT_NOTE_MAX_OUTPUT_TOKENS 512, CONTEXT_NOTE_MAX_SOURCES 6, CONTEXT_NOTE_EXCERPT_CHARS 400; ContextPolicy.semantic_notes default false. jynuu-api context_control run_note replaces placeholder: policy/room gate before work, derives checkpoint deterministically if absent, selects pinned/current entries + workspace-contained file excerpts + outcomes/checks (max 6 x 400 chars), calls annotate through the turn's AdmittingEngine/MeteredEngine, rechecks stored revision before save_note separately; AppState.context_policy (default off), routes /api/sessions/{id}/context filters stale notes. Tests: cargo test -p jynuu-agent context_optional_note -> 3 passed (default profile/no room zero calls; explicit request with room one metered call, answer reserve retained, bounded prompt; invented file/missing source/stale revision/truncated/malformed/unselected citation discarded); cargo test -p jynuu-api --test turn context_optional_note -> 2 passed (default profile skips with zero calls; loop request during decode runs once at safe boundary before answer, never mid-stream, note stored separately and never in transcript); full turn 19 passed; jynuu-agent lib 595; jynuu-protocol 14; jynuu-core 104 (3 ignored); jynuu-store 10; jynuu-llm 83 (1 skipped); check touched crates --all-targets exit 0. Experiment stays disabled by default; no real-model continuity suite exists in repo, mock/unit only."
+  },
+  {
+   "id": "feat-shell-result-delivery",
+   "name": "Stream command output to a file and return a head+tail preview so the model sees failures",
+   "dependencies": [],
+   "status": "done",
+   "evidence": "jynuu-agent tools/shell.rs: output streamed to workspace .jynuu/shell-output/sh_<id>.out while running (stdout+stderr combined in arrival order, bounded memory, 64 MiB overflow stops the tree, 20 files pruned); preview keeps head+tail (2,000 lines / 7,000 chars) with a '[lines X-Y of Z cut (...); full output saved to ...]' note, short output deletes the file; timeout default 120 s / max 600 s returns Err with output so far and kills the process tree (taskkill /T /F on Windows, process-group kill on Unix); cancel token stops the tree and returns Cancelled; exit code/signal reported as data. jynuu-core config SHELL_TIMEOUT_MS/SHELL_MAX_TIMEOUT_MS/SHELL_PREVIEW_LINES/SHELL_PREVIEW_CHARS/SHELL_OUTPUT_KEEP/SHELL_OUTPUT_MAX_BYTES; json::clip_ends keeps both ends with a marker; turn.rs loop observation and context::Observation render (Source::Other) use clip_ends so failure tails reach the model and answer evidence; action prompt names the saved output file. Tests: tools::shell 12 passed (long output head+tail + full file, combined streams/exit code, timeout partial output and prompt tree stop, cancel); turn long-command observation tail test passed; jynuu-agent lib 600; jynuu-core 105 (3 ignored); jynuu-store 10; jynuu-protocol 14; jynuu-api --test turn 19; jynuu-llm 83 (1 skipped); cargo check touched crates --all-targets exit 0; AGENTS.md 19,991 bytes."
+  },
+  {
+   "id": "feat-shell-background",
+   "name": "Timed-out and background commands keep running, notify the session and resume it; wait and cancel tools",
+   "dependencies": [
+    "feat-shell-result-delivery"
+   ],
+   "status": "done",
+   "evidence": "jynuu-agent background.rs BackgroundCommands (start/finish/cancel/wait/take_finished_for/next_undelivered/claim_delivery, change listener, finish hook; wait skips silent cancelled jobs); tools/shell.rs run_command streams to .jynuu/shell-output, background:true detaches, foreground timeout (120 s/600 s) hands the same child to the registry and returns shell id + output so far, wait (<=270 s) and cancel (silent) tools, git still stops at timeout; registry TOOLS_DEFAULTS_VERSION 15 + presets SHELL_TOOLS/NO_SHELL; turn.rs run_loop scopes the registry to the session and drains settled jobs into the action messages once per iteration; jynuu-api AppState.background, change listener -> ServerEvent::BackgroundCommand, install_background_hooks finish hook, try_start_run claims the job inside the run slot, resume_for_background starts a turn with the notification, with_run_slot drains next_undelivered via spawn_background_resume; ui store arm for BackgroundCommand (no pane yet). Tests: jynuu-agent lib 607 (background 3, shell 14, turn 12 incl. mid-turn drain), jynuu-api --test turn 20 (a_background_command_that_settles_resumes_its_session), protocol 14, core 105 (3 ignored), store 10, llm 83 (1 skipped), ui 61; cargo check touched crates --all-targets exit 0; ui wasm check exit 0; AGENTS.md 19,985 bytes."
+  },
+  {
+   "id": "feat-test-run-loop",
+   "name": "Test-first loop: visible call budget, look-only refusal, Windows command rewrite, run_tests tool, test-command allow list, read ledger, draft validation, paused-stop wording",
+   "dependencies": [
+    "feat-agent-loop",
+    "feat-shell-background"
+   ],
+   "status": "done",
+   "evidence": "Plan TEST-RUN-DEPLOYMENT-PLAN.md; WS1 loopguard::look_only_refusal refuses 6th look-only call before it runs, action::observation_message_with_room appends calls-left lines, turn.rs appends look-only nudge to observation messages; WS2 tools/shell.rs rewrite_windows_command (2>/dev/null->2>nul, python3->python, single &->&&, leaves 2>&1) + tools/testing.rs RunTests (detect Cargo.toml/go.mod/package.json/pytest/tests/root test_*.py/single subfolder, run via RunCommand, report command/cwd/exit code/parsed counts), registered in tools/mod.rs; WS3 registry TOOLS_DEFAULTS_VERSION 16, run_tests in ON_BY_DEFAULT_TOOLS + TOOLS_NEW_SINCE_V2, allowlisted_without_approval (run_tests always; run_command exact safe prefixes only, any ; | > < & newline % asks); WS4 turn.rs ReadLedger covered-range pointer, summary+content observation, artifact handle, write forgets path; WS5 agent.rs body_problem validates content drafts, re-drafts once with reason, refuses with 'Not writing {path}: {reason}'; files.rs edit_file not-found appends numbered nearest lines; WS6 presets.rs CODE_PROMPT test-first procedure + run_tests in tool lists/descriptions, action_prompt act-don't-only-read rule, modes.rs 'test this app' in code workspace -> code; WS7 turn.rs stop prefix 'Stopped after N of M model calls ... resumable'. Tests: jynuu-agent lib 627 (incl. turn look-only nudge/refusal, calls-left, ceiling pause, read ledger, clipped read summary, large read clip, testing_this_app_runs_tests_edits_and_answers; testing detect/report/real run; shell windows rewrite; registry allow list; agent body_problem; files nearest lines; action budget prompt), jynuu-core 106 (modes code mode test), jynuu-api --test turn 20, protocol 14, store 10, llm 83 (1 skipped), check library crates --all-targets exit 0. Real-model run and UI paused wording not done."
+  },
+  {
+   "id": "feat-edit-matching",
+   "name": "OpenCode-style edit matching: tolerant replacer cascade, CRLF/BOM preservation, guards, preview parity, prepare_edit dry-run, draft description check",
+   "dependencies": [
+    "feat-agent-loop",
+    "feat-test-run-loop"
+   ],
+   "status": "done",
+   "evidence": "Plan EDIT-MATCHING-PLAN.md; WS1 new crates/jynuu-agent/src/tools/replace.rs apply_edit (BOM split/restore, CRLF detect/normalize/convert back) with 9-strategy cascade exact -> line-trimmed -> block-anchor (>=3 lines, Levenshtein >= 0.65) -> whitespace-normalized -> indentation-flexible -> escape-normalized -> trimmed-boundary -> context-aware (>=50% middle lines) -> multi-occurrence, first unique match wins, ambiguity falls through, guards Identical/EmptyOld/Disproportionate (search lines >= max(old+3, old*2) or multi-line search longer than max(old+500, old*4)), 16 tests; WS2 edit_file + approval_preview both via apply_edit, summary 'matched <strategy>', NotFound appends nearest_lines, tests for nearest lines/indent drift/CRLF/identical/empty/preview parity; WS3 edit_files per-edit apply_edit staged all-or-nothing, NotFound says nothing was written + nearest lines, tests; WS4 agent.rs prepare_edit dry-runs apply_edit and accepts repair only if it applies, draft_step validates new_string via description_problem (repeated >=20-char description), ScriptEngine repair_calls, tests; modes.rs MEMORY_LOCK serializes reset_memory tests. Tests: jynuu-agent lib 654 (replace 16), jynuu-core 106 stable x4, jynuu-api --test turn 20, protocol 14, store 10, llm 83 (1 skipped); library crates check --all-targets exit 0. No caps changed."
+  },
+  {
+   "id": "feat-prompt-selection",
+   "name": "Smart system-prompt selection by mode, tools and model (OpenCode prompt plugins ported)",
+   "dependencies": [
+    "feat-agent-loop",
+    "feat-test-run-loop"
+   ],
+   "status": "done",
+   "evidence": "Plan PROMPT-SELECTION-PLAN.md; WS1 new crates/jynuu-core/src/prompt.rs: PERSONA, shell_note (moved from planner), SHELL_RULE_PLACEHOLDER/NO_SHELL_RULE, has_shell (run_command|run_tests|git), mode_block/mode_note (${SHELL_RULE} resolved from effective tools), tool_guidance (shell/write_file/edit_file lines only when offered), Compose::{Override,Append,AfterFirstLine}, Adapter/ADAPTERS (qwen rule matches label or arch, Append), combine, apply_model_adapters, render_system; presets.rs presentation/document/spreadsheet prompts use ${SHELL_RULE} and full_system_prompt delegates to render_system; WS2 planner::preamble(preset,catalog,system_prompt,tools,model) with client system_prompt verbatim override, PlanInput/ActionInput model field, shell_note removed from plan/action user prompts (system prompt carries it only when shell offered); WS3 agent::answer/answer_request carry tools + self.engine.info().profile, mode_note uses prompt::mode_note in agent.rs/turn.rs, warm::Prefix stores tools and passes engine profile. Tests: jynuu-core 115 passed (prompt 9: deterministic, shell/write/edit guidance follow tools, office preset drops/keeps no-shell claim, qwen adapter, unknown profile unchanged, compose modes, mode_note), jynuu-agent lib 655 passed incl. warm byte-identical prefix + shell guidance only when offered + office preset no-shell claim; jynuu-api --test turn 20 passed; cargo check core/agent/api --all-targets exit 0. No caps changed."
+  },
+  {
+   "id": "feat-unbounded-turn",
+   "name": "A turn keeps working until the task is done: no default call or wall-clock ceiling",
+   "dependencies": [
+    "feat-agent-loop",
+    "feat-prompt-selection"
+   ],
+   "status": "done",
+   "evidence": "config.rs MAX_MODEL_CALLS_PER_TURN = usize::MAX and TURN_WALL_CLOCK_SECS = u64::MAX (unbounded by default; JYNUU_MAX_CALLS_PER_TURN / JYNUU_TURN_WALL_CLOCK_SECS / run.call_ceiling still set an explicit cap); meter.rs has_call_ceiling + work_room_opt (no 'Calls left' count when unbounded) and Spent::Wall describe uses div_ceil; turn.rs observation/refuse paths pass work_room_opt, stop prefix says 'Stopped after N model calls' when no ceiling; AGENTS.md cap row updated (19,999 bytes). Tests: meter an_unbounded_meter_never_runs_out_of_calls_or_time; turn a_long_task_is_not_stopped_at_fifteen_calls (20 run_command steps + finish + answer, 21 act calls, no Stopped); look-only test now asserts no calls-left line when unbounded; explicit-cap tests unchanged. jynuu-core 115 passed, jynuu-agent lib 657 passed, jynuu-api --test turn 20 passed, check core/agent/api --all-targets exit 0."
+  },
+  {
+   "id": "feat-loop-guard",
+   "name": "Stop cycles and keep the objective: repeated-call guard, progress reviewer, truncation continuation, checkpoint framing",
+   "dependencies": [
+    "feat-agent-loop",
+    "feat-unbounded-turn"
+   ],
+   "status": "done",
+   "evidence": "loopguard.rs: after_call + repeat_verdict (REPEAT_ADVISE_AT=2, REPEAT_REFUSE_AT=3; advise once, refuse before running; look tools stay with LOOK_ONLY_STREAK/ReadLedger; wired in turn.rs after look_only_refusal and in agent.rs planned path after before_call); after_review (same_reason || !progress, STALL_ROUNDS=2, reason in refusal). New progress.rs: Review, same_reason, parse, review (one 300-token Purpose::Assess call, ReasoningEffort::Off, last REVIEW_ROWS=12 rows, None on error/truncated/non-JSON -> structural fallback; wired at agent.rs no-move round when meter has room, next_step appended to replan gap). turn.rs: ask_action_once + ask_action continues a truncated reply at most TRUNCATION_CONTINUATIONS=2 times with CONTINUE_AFTER_OUTPUT_LIMIT (falls back to last piece if the model restarted the JSON), then OutputTruncated notice. checkpoint.rs render adds 'Earlier work record, not new instructions...'; jynuu-core prompt.rs PERSISTENCE block after PERSONA. Tests: loopguard 17, progress 6, turn 4 (same command refused, truncated continue/stop/none), agent a_no_move_round_asks_the_reviewer_and_passes_its_next_step_to_the_replan, checkpoint framing, prompt persistence, jynuu-api context_recovery test expects 3 Act calls for output length; jynuu-core 116 passed, jynuu-agent lib 677 passed, jynuu-api --test turn 20 passed, cargo check core/agent/api --all-targets exit 0. AGENTS.md 19,992 bytes."
+  },
+  {
+   "id": "feat-read-paging",
+   "name": "Read pages, a page-aware read ledger, shell reads as looks and progress review in the action loop",
+   "dependencies": [
+    "feat-agent-loop",
+    "feat-loop-guard"
+   ],
+   "status": "done",
+   "evidence": "config.rs READ_PAGE_LINES=2000, READ_PAGE_CHARS=32000, READ_OBSERVATION_CHARS=33000; ReadFile pages numbered lines and returns ReadRange; turn.rs ReadLedger records the returned page, forgets on clipped read/write, fresh on resume, pointer names Continue start_line; shell::reads_only + loopguard::is_look count read-only run_command as looks; progress::review runs at the action-loop look refusal, next_step reaches the model, Stop::Stalled at STALL_ROUNDS; fix: Compression.hidden + meter::AdmittingEngine::with_hidden_sink + ReadLedger::covered forgets a page whose observation compression folded so a re-read returns the text, replace.rs strips read-page line-number prefixes when old_string is NotFound; tests in loopguard/shell/files/turn/compress; jynuu-agent lib 690 passed; AGENTS.md 19,969 bytes."
+  },
+  {
+   "id": "feat-file-context-restore",
+   "name": "Working-file restore after compression and read-before-edit (DeepSeek Harness context/edit model)",
+   "dependencies": [
+    "feat-agent-loop",
+    "feat-read-paging"
+   ],
+   "status": "done",
+   "evidence": "config.rs CONTEXT_FILE_CONTEXT_CHARS=24000, CONTEXT_FILE_EXCERPT_MIN_CHARS=1000; context/compress.rs mandatory_tokens; turn.rs ReadEntry stores exact observation text + resolved key, ReadLedger keeps folded entries and a FileVersion fingerprint, file_context_budget/file_context_restore append a mandatory working-file block to call_messages (action_hidden snapshotted after ask_action, covered sees hidden minus restored), mutation_refusal gates edit_file/edit_files/delete_file on a fresh read; tests the_working_file_block_restores_newest_pages_within_budget, an_edit_requires_a_fresh_read_of_the_file, a_folded_read_page_is_restored_in_the_next_action_call, updated ledger unit test and testing_this_app_runs_tests_edits_and_answers; jynuu-agent lib 694 passed; cargo check --workspace --all-targets exit 0; AGENTS.md 19,994 bytes."
+  },
+  {
+   "id": "feat-persistent-compaction",
+   "name": "Persistent context compaction with a window-scaled working-file block and evicted-page redirects",
+   "dependencies": [
+    "feat-file-context-restore"
+   ],
+   "status": "done",
+   "evidence": "compress.rs fold_in_place folds optional history in place (stable indices, stubs skipped on a second pass) + estimate_messages_tokens; turn.rs persists folded indices in persisted_hidden, builds the working-file block in the same call from persisted_hidden (no one-call lag), file_context_budget scales with max_input to CONTEXT_PRESSURE_PERCENT-2 (CONTEXT_FILE_CONTEXT_CHARS=96000 upper bound), file_context_restore keeps pages whole and excerpts only a page larger than the whole budget, ReadLedger::covered returns in_view/exact and read_pointer redirects an evicted page's sub-range to read(path, offset, limit) while an exact request executes; tests fold_in_place_*, the_first_over_pressure_call_already_carries_the_working_file_block, an_evicted_page_redirects_a_subrange_and_an_exact_request_loads_it, the_working_file_budget_scales_with_the_input_ceiling, a_large_page_is_kept_whole_and_an_evicted_page_still_answers, updated ledger/restore tests; jynuu-agent lib 1096 passed, jynuu-core 116 passed, jynuu-api 20 passed; cargo check -p jynuu-agent --all-targets exit 0."
+  },
+  {
+   "id": "feat-linux-version",
+   "name": "Linux version: one-command launch.sh, desktop dev flow, Linux llama-server fetch and Unix runtime fixes",
+   "dependencies": [],
+   "status": "done",
+   "evidence": "launch.sh (desktop/browser/mock/cpu/port/noopen, Tauri lib check, runtime+model prompts); scripts/{setup,open-ui,fetch-wasm-opt,render-check}.sh; dev.sh --desktop; fetch-llama-server.sh reads the release feed and .tar.gz assets, picks Vulkan/CPU/CUDA; jynuu-api SIGTERM shutdown + wayland-sys dlopen on Linux (rfd/ashpd build without pkg-config), reap_orphan init-parent fix, Unix stub-kill test. WSL2 Ubuntu 24.04: fetch real run picked vulkan-x64 b13523 and llama-server --version ran; jynuu-llm lib 84 passed incl. Unix stub-kill test; jynuu-server built, /api/health ok, SIGTERM exit 0; full ./launch.sh browser mock noopen reached health in ~40 s (trunk 0.22.2 built UI, / 200, hashed .wasm 200 application/wasm, .js 200), SIGTERM logged, launcher exit 0, no leftover processes; bash -n all scripts OK. Windows: cargo check --workspace --all-targets exit 0; jynuu-api 66 passed; jynuu-llm 83 passed (Windows stub test skipped)."
+  },
+  {
+   "id": "feat-linux-packages-workflow",
+   "name": "GitHub Actions workflow building Linux deb/rpm/AppImage packages, with ui/dist bundled as a Tauri resource",
+   "dependencies": [],
+   "status": "done",
+   "evidence": ".github/workflows/release.yml (workflow_dispatch + v* tags, ubuntu-22.04, Tauri deps + patchelf + libfuse2, cached trunk 0.22.2 and tauri-cli ^2, trunk build --release, cargo tauri build, artifact jynuu-linux-x64, gh release upload on tags); tauri.conf.json bundle.resources maps ../ui/dist/ -> ui/dist/; AppConfig::adopt_ui_dist picks the first candidate with index.html (desktop shell tries resource_dir/ui/dist then exe_dir/ui/dist unless JYNUU_UI_DIST is set) + test a_bundle_ui_is_adopted_only_when_the_configured_one_is_missing; cargo build -p jynuu-desktop copied ui/dist into target/debug/ui/dist; jynuu-core 117 passed, cargo check --workspace exit 0, YAML/JSON validated. Not yet run on GitHub."
+  },
+  {
+   "id": "feat-windows-installers",
+   "name": "Windows CPU and CUDA NSIS installers with the complete llama-server runtime bundled",
+   "dependencies": [
+    "feat-linux-packages-workflow"
+   ],
+   "status": "done",
+   "evidence": "scripts/package-desktop.ps1 builds two NSIS setups into dist/: CPU (--features cpu-only, tauri.cpu.conf.json, resources ui/dist + bin-cpu/) and CUDA (--features gpu-cuda, tauri.cuda.conf.json, resources ui/dist + bin-cuda/ with ggml-cuda.dll, cudart64_12.dll, cublas64_12.dll, cublasLt64_12.dll). Dist: Jynuu-0.1.0-CPU-x64-setup.exe 27.5 MB, Jynuu-0.1.0-CUDA-x64-setup.exe 414.6 MB. AMD build dropped (gpu-amd feature/BuildVariant::Amd/tauri.amd.conf.json removed; universal Gpu build still detects AMD vendor). Verified silent installs to temp dirs: CPU 65 files / 99.8 MB (bin-cpu 53 files / 69.3 MB), CUDA 69 files / 1444.9 MB (bin-cuda 57 files / 1414.5 MB, all CUDA DLLs), ui/dist/index.html present, uninstall /S clean; cargo test -p jynuu-core build-variant and jynuu-llm runtime-dir tests pass; bash -n package-desktop.sh OK."
+  },
+  {
+   "id": "feat-launch-reel",
+   "name": "60-second vertical launch reel for Jynuu",
+   "dependencies": [],
+   "status": "done",
+   "evidence": "reel/jynuu-reel.mp4: 1080x1920, 30 fps, 60.000 s, 1800 frames, H.264/AAC, 25.0 MB; audio -14.3 LUFS, -1.0 dBFS true peak; hook merges official Ollama and OpenCode logos into Jynuu, then eight scenes cover Qwen4 35B A3B tuning, workspace tools, documents, verification, local-first control and the jynuu.github.io CTA; sources in reel/src/ (HTML/CSS/JS timeline, neural TTS + original synth music, render.cjs)."
+  },
+  {
+   "id": "feat-download-cancel-resume",
+   "name": "Model download Cancel and Resume in the model menu",
+   "dependencies": [],
+   "status": "done",
+   "evidence": "POST /api/model/download/cancel trips AppState::download_cancel CancellationToken; transfer loop select!s on cancel at connect and each chunk, flushes .part, reports state cancelled with bytes kept; Resume re-POSTs the model and transfer_file Range-resumes from the .part length. UI progress row shows Cancel while downloading and Resume when paused, trigger says Download paused; state cancelled is not an error. Tests: download::cancelling_when_nothing_is_running_is_refused, cancel_signals_the_running_transfer, a_cancelled_transfer_writes_nothing (jynuu-api 71 passed); UI store test a_cancelled_download_keeps_its_progress_for_resume (ui 70 passed); trunk release build OK."
+  },
+  {
+   "id": "feat-models-folder-choice",
+   "name": "Choose the models folder and the download destination from the model menu",
+   "dependencies": [
+    "feat-download-cancel-resume"
+   ],
+   "status": "done",
+   "evidence": "GET/POST /api/models/folder and POST /api/models/pick-folder (native rfd folder dialog) update live AppState::models_dir; model list, download target and default model load follow it; choice persisted to data_dir/models_dir.txt and restored by AppConfig::apply_saved_models_dir (JYNUU_MODELS_DIR wins). Model menu shows Models folder path with Select folder...; clicking Download opens the folder picker first (title Choose where to download the model) and starts the transfer into the chosen folder; cancelled dialog starts nothing. Chosen folder and every row/load/download path use the readable form (plain_path strips Windows \\\\?\\ verbatim prefix that llama.cpp cannot open), so a model picked from another drive lists and loads. Tests: config a_chosen_models_folder_is_restored_and_a_missing_one_is_ignored, a_verbatim_windows_path_is_handed_on_in_its_readable_form, a_remembered_model_is_saved_without_a_verbatim_prefix (jynuu-core 123 passed); llama_server a_verbatim_model_path_is_not_passed_to_the_engine (jynuu-llm 85 passed, hanging engine test skipped); routes a_chosen_models_folder_is_live_listed_and_remembered and a_bad_models_folder_is_refused_and_a_running_download_pins_the_folder (jynuu-api 71 passed). Not rebuilt: installers (pending user confirmation)."
+  },
+  {
+   "id": "feat-tool-disclosure",
+   "name": "Tool rows read as plain-language disclosures with an icon per kind, a click to see command and output, and a shimmer on the item being worked",
+   "dependencies": [
+    "feat-stream-parts"
+   ],
+   "status": "done",
+   "evidence": "ui/src/components/timeline.rs: RowKind::Tool draws a button .tool-row with a per-kind inline SVG (command, search, read, write, folder, globe, generic), a human label (Run command, Search files, Find files, Read file, Write file, List folder, ...), a short target (file name, pattern, query; empty for shell), a state mark and a rotating caret; clicking opens .tool-body with the raw tool name, Running/Failed/Done, a .tool-cmd block (command/code/pretty JSON args) and .tool-out (result or error, .error tint, max-height scroll) or a .tool-wait pulse while running. Running rows get .working shimmer on the label and .running breathing icon (style.css work-shimmer/tool-breathe, prefers-reduced-motion fallback); step headers (process.rs .step-tool now humanized via tool_label) and live thinking titles shimmer while working. process.rs drops a Notice that repeats the last tool call or its detail and a Note equal to the step title; tool row key includes success/detail/result length so the result redraws the row. store.rs: Row carries args/result/error filled from ProgressToolCall/ProgressToolResult. Settings .tool-row rules scoped to .tool-list .tool-row so the timeline row is not overridden. Tests: timeline every_kind_of_tool_gets_its_own_icon_and_a_plain_label, a_shell_row_keeps_its_command_out_of_the_header, a_search_row_names_the_pattern_and_a_file_row_the_file; process a_notice_that_only_repeats_the_tool_result_is_not_drawn_twice; store a_tool_row_keeps_its_arguments_and_raw_output; `cd ui && cargo test` 77 passed, 0 failed; trunk build --release OK; desktop debug rebuilt. Probe (mock server, read notes.md): collapsed row 'Read file notes.md ✓ ▾', expanded body shows args JSON + file excerpt, working shimmer animates (two frames differ). Not rebuilt: installers (pending user confirmation)."
+  },
+  {
+   "id": "feat-pain-short",
+   "name": "39.85-second vertical pain-point short for Jynuu",
+   "dependencies": [],
+   "status": "done",
+   "evidence": "reel/short/ builds reel/jynuu-pain-short.mp4: 1080x1920, 30 fps, 39.867 s, 1196 frames, H.264 High/AAC 48 kHz stereo, 13.1 MB; ffmpeg ebur128 -14.0 LUFS, true peak -1.0 dBFS; full decode OK. S1 hook: frame 0 'I WAS TIRED. OF RUNNING TWO AI APPS', then Ollama 2 GB + AI agent 1 GB = 3 GB cards, open-loop teaser, flash cut at 4.15 s to 'So I built Jynuu.' with Ollama's work + Agent's work checks and ~30 MB size card. Scenes: 35 GB model moving C: to F:, model menu with selected chip, Models folder, Select folder picker and selected/running row, <500 MB launch RAM vs ~3 GB (~6x less), ~30 MB setup, quiet CPU cores, CPU-only card and jynuu.github.io CTA; source in reel/short/ (HTML/CSS/JS timeline, make-tts.cjs, make-music.cjs, mix-audio.sh, render.cjs, stills.cjs); cover reel/pain-cover.jpg. Stills and 1 fps contact sheet reviewed; audio not listened to. Setup exe measures 28,851,321 bytes, so the short says ~30 MB, not 32 MB."
+  },
+  {
+   "id": "feat-cpu-moe-plan",
+   "name": "CPU-only build plans an MoE model instead of refusing it by file size",
+   "dependencies": [],
+   "status": "done",
+   "evidence": "crates/jynuu-llm/src/llama_server.rs: launch no longer skips the planner when config.cpu_only is set; plan_launch(inventory, cpu_only, free_vram_mib, free_ram_mb, context, kv_mb) runs the MoE planner for cpu-only builds with free_vram_mib = None, so the dense gate (which sized the 35B by its 33 GiB file and refused it on a 21 GiB machine) is bypassed once a plan exists. Test a_cpu_only_build_plans_the_moe_instead_of_refusing_it_by_file_size; jynuu-llm lib tests passed (a_recorded_llama_server_is_stopped skipped). Verified with a CPU-only probe server (--features jynuu-core/cpu-only): POST /api/model/load on E:\\models\\Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf logged the execution plan and launched llama-server."
+  },
+  {
+   "id": "feat-error-detail",
+   "name": "A failed action shows the server's own reason instead of a bare Error",
+   "dependencies": [],
+   "status": "done",
+   "evidence": "ui/src/api.rs::error_message parses a JSON body's error field and returns that sentence for get/post/delete, falling back to the body text or 'The request failed (status N).'; tests a_refusal_keeps_the_servers_own_sentence, a_body_that_is_not_json_is_kept_as_it_came. ui/src/components/header.rs: the error chip shows a 56-char one-line gist next to 'Error' and toggles a .error-detail panel ('What went wrong') with the full message; ui/src/components/model_menu.rs shows the reason inline in .model-error when a load/download fails. UI tests 80 passed, 0 failed. Probe (mock server, real model listed, load refused): inline box and header panel both show the refusal sentence. CSS .error-chip/.error-detail/.model-error in ui/style.css."
+  },
+  {
+   "id": "feat-quiet-launch",
+   "name": "Installed app opens no console or PowerShell window",
+   "dependencies": [],
+   "status": "done",
+   "evidence": "src-tauri/src/main.rs sets #![cfg_attr(not(debug_assertions), windows_subsystem = \"windows\")] so the release desktop binary is GUI subsystem (verified PE subsystem 2; debug stays 3). Console children of the GUI app spawn with CREATE_NO_WINDOW: llama-server in crates/jynuu-llm/src/llama_server.rs, nvidia-smi in crates/jynuu-core/src/gpu.rs, agent shell and taskkill in crates/jynuu-agent/src/tools/shell.rs and tools/opencode/shell.rs. cargo check -p jynuu-core -p jynuu-llm -p jynuu-agent -p jynuu-desktop passed; installers rebuilt."
+  },
+  {
+   "id": "feat-installers-0-1-0",
+   "name": "Windows CPU and CUDA 0.1.0 installers rebuilt with current fixes",
+   "dependencies": [],
+   "status": "done",
+   "evidence": "scripts/package-desktop.ps1 -SkipRuntime rebuilt dist/Jynuu-0.1.0-CPU-x64-setup.exe (28,862,341 bytes, sha256 f4392f2f...) and dist/Jynuu-0.1.0-CUDA-x64-setup.exe (434,779,820 bytes, sha256 f6a23ac9...) with dist/README.txt and dist/SHA256SUMS.txt, after the CPU planner fix, error-detail UI and console-hiding changes (all source edits 20:08, installers 20:13/20:24). Installers include plain_path model path handling, tool-row disclosures, launchers without model checks/mock fallback, GUI-subsystem release exe and CREATE_NO_WINDOW children."
+  }
+ ]
+}

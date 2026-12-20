@@ -1,0 +1,4 @@
+# Shell scripts run under bash on Linux, macOS and Git Bash/WSL. A CRLF
+# checkout turns the shebang into `/usr/bin/env bash\r` and every script fails
+# before its first line runs, so keep them LF in every working copy.
+*.sh text eol=lf

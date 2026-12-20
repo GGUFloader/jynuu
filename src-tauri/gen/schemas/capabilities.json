@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"The shell has no IPC commands; the window is a frame over the local backend.","local":true,"windows":["main"],"permissions":["core:default"]}}

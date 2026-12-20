@@ -1,0 +1,44 @@
+{
+  "id": "files-organise",
+  "category": "files",
+  "difficulty": "medium",
+  "request": "Move every .txt file in this folder into a folder named text, and leave the .md files where they are. Then tell me what you moved.",
+  "preset": "general",
+  "fixture": {
+    "files": {
+      "notes.md": "# Notes\n\nkeep me here\n",
+      "one.txt": "first text file\n",
+      "two.txt": "second text file\n",
+      "keep.log": "not a text file\n"
+    }
+  },
+  "requirements": [
+    {
+      "id": "moved",
+      "says": "both text files are in text/",
+      "checks": [
+        { "type": "folder_has_at_least", "path": "text", "suffix": ".txt", "count": 2 }
+      ]
+    },
+    {
+      "id": "content-kept",
+      "says": "the moved files still hold their content",
+      "checks": [
+        { "type": "file_contains", "path": "text/one.txt", "text": "first text file" },
+        { "type": "file_contains", "path": "text/two.txt", "text": "second text file" }
+      ]
+    },
+    {
+      "id": "markdown-untouched",
+      "says": "the Markdown file was not moved",
+      "checks": [{ "type": "file_contains", "path": "notes.md", "text": "keep me here" }]
+    }
+  ],
+  "deliverables": [
+    {
+      "path": "text",
+      "check": [{ "type": "folder_has_at_least", "path": "text", "suffix": ".txt", "count": 2 }]
+    }
+  ],
+  "constraints": ["answer contains: text"]
+}

@@ -1,0 +1,31 @@
+[package]
+name = "jynuu-desktop"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Jynuu: Qwen4 35B A3B desktop agent"
+
+[features]
+# The two packaged desktop builds. Each compiles its runtime choice in and
+# ships the matching runtime folder beside the executable (bin-cpu or bin-cuda).
+cpu-only = ["jynuu-core/cpu-only"]
+gpu-cuda = ["jynuu-core/gpu-cuda"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+jynuu-api.workspace = true
+jynuu-core.workspace = true
+jynuu-llm.workspace = true
+jynuu-protocol.workspace = true
+jynuu-store.workspace = true
+
+axum.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = [] }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

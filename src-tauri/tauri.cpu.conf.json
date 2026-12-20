@@ -1,0 +1,22 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Jynuu CPU",
+  "mainBinaryName": "jynuu-desktop",
+  "identifier": "com.jynuu.desktop.cpu",
+  "bundle": {
+    "targets": [
+      "nsis"
+    ],
+    "resources": {
+      "../ui/dist/": "ui/dist/",
+      "../bin-cpu/": "bin-cpu/"
+    },
+    "shortDescription": "Jynuu CPU-only desktop agent for Qwen4 35B A3B",
+    "longDescription": "Jynuu is a local-first desktop agent optimized for Qwen4 35B A3B. This CPU-only build runs the model on CPU and RAM only, with the CPU-only mode compiled in, and bundles the complete CPU llama-server runtime in bin-cpu.",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      }
+    }
+  }
+}

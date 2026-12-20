@@ -1,0 +1,47 @@
+[package]
+name = "jynuu-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "jynuu-server"
+path = "src/main.rs"
+
+[dev-dependencies]
+futures-util.workspace = true
+tempfile = "3"
+tokio-tungstenite = "0.24"
+# `ServiceExt::oneshot` drives the real router in a test without binding a port.
+tower = { version = "0.5", features = ["util"] }
+
+[dependencies]
+jynuu-core.workspace = true
+jynuu-llm.workspace = true
+jynuu-store.workspace = true
+jynuu-agent.workspace = true
+jynuu-protocol.workspace = true
+
+async-trait.workspace = true
+axum.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+rfd.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sysinfo.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+# rfd's xdg-portal backend pulls ashpd, which links libwayland-client through
+# wayland-sys. The dlopen feature resolves that library at runtime instead of
+# link time, so the server builds on Linux without libwayland headers or
+# pkg-config (and a headless server never loads it until the folder dialog is
+# opened).
+[target.'cfg(target_os = "linux")'.dependencies]
+wayland-sys = { version = "0.31", features = ["dlopen"] }

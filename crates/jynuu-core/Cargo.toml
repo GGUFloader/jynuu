@@ -1,0 +1,24 @@
+[package]
+name = "jynuu-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[features]
+# Turned on by `jynuu-store`. Keeps a database out of the core crate's
+# dependency graph unless something actually stores something.
+sqlite = ["dep:rusqlite"]
+# The CPU-only desktop variant: the mode is compiled in, so a double-click
+# cannot offload to a card that happens to be present.
+cpu-only = []
+# The GPU installer variant: looks only at its own bundled CUDA runtime.
+gpu-cuda = []
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+dirs.workspace = true
+regex.workspace = true
+rusqlite = { workspace = true, optional = true }

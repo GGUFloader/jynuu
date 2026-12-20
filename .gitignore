@@ -1,0 +1,76 @@
+/target
+/ui/target
+/ui/dist
+/bin
+/bin-cpu
+/bin-cuda
+/bin-rocm
+/bin-vulkan
+/bin.*-backup
+/dist
+/models
+*.log
+# Eval and bench result files: outputs of a run, like a log, not source.
+bench-*.json
+task-bench*.json
+bench-results/
+/.playwright-cli
+.env
+.DS_Store
+/agent_workspace
+/.cloud-attachments
+
+# Local AI assistant state, caches, and generated artifacts
+.workbuddy-ai/
+.freebuff/
+.qoder/
+.claude/
+.codex/
+.gemini/
+.cursor/
+.windsurf/
+.continue/
+.opencode/
+.openhands/
+.roo/
+.kilocode/
+.cline/
+.amazonq/
+.augment/
+.goose/
+.taskmaster/
+.serena/
+.mentat/
+.agent/
+.agents/
+.aider*
+
+# Local-only assistant instructions
+AGENTS.local.md
+CLAUDE.local.md
+GEMINI.local.md
+.cursorrules
+.clinerules
+.windsurfrules
+
+# Which tools this machine has switched on. Written by the app, per checkout.
+.jynuu-tools.json
+
+# Reference checkout and scratch files (not part of the app)
+/opencode-dev/
+/opencode-dev.zip
+/tmp/
+
+# Benchmark run outputs and generated fixtures: results, not source
+/benchmarks/long-context/logs/
+/benchmarks/long-context/documents/
+/benchmarks/long-context/requests/
+/benchmarks/long-context/results.csv
+/benchmarks/long-context/results.json
+/benchmarks/long-context/environment.json
+/benchmarks/raw/
+
+# Scratch screenshots and local browser helper
+/tmp-shots/
+/.tmp-shots/
+/chrome-launch.bat

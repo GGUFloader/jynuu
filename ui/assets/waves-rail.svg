@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" preserveAspectRatio="xMidYMax slice">
+  <defs>
+    <linearGradient id="deep" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#013b9a" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#0a4fc0" stop-opacity="0.55"/>
+    </linearGradient>
+    <linearGradient id="mid" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#0b65f4" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#1e8cf1" stop-opacity="0.85"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#1e8cf1" stop-opacity="0"/>
+      <stop offset="0.35" stop-color="#4fb0ff" stop-opacity="0.95"/>
+      <stop offset="0.75" stop-color="#1e8cf1" stop-opacity="0.8"/>
+      <stop offset="1" stop-color="#1e8cf1" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffd76a" stop-opacity="0"/>
+      <stop offset="0.55" stop-color="#ffd76a" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#ffd76a" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="blur" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+  </defs>
+
+  <!-- back wave -->
+  <path d="M -20 300 C 70 250 130 330 210 310 C 290 290 330 230 420 250 L 420 420 L -20 420 Z"
+        fill="url(#deep)"/>
+  <!-- front wave -->
+  <path d="M -20 340 C 60 300 140 360 230 340 C 310 322 350 280 420 292 L 420 420 L -20 420 Z"
+        fill="url(#mid)" opacity="0.85"/>
+  <!-- bright crest -->
+  <path d="M -20 300 C 70 250 130 330 210 310 C 290 290 330 230 420 250"
+        fill="none" stroke="url(#edge)" stroke-width="2.4" filter="url(#blur)"/>
+  <path d="M -20 300 C 70 250 130 330 210 310 C 290 290 330 230 420 250"
+        fill="none" stroke="url(#edge)" stroke-width="1.4" opacity="0.9"/>
+  <!-- gold highlight thread -->
+  <path d="M 40 322 C 110 290 160 348 236 328 C 300 312 344 278 400 286"
+        fill="none" stroke="url(#gold)" stroke-width="1.6" opacity="0.85"/>
+</svg>

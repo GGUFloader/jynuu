@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="ribbonA" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.85"/>
+      <stop offset="0.45" stop-color="#cfe4ff" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#a9cfff" stop-opacity="0.35"/>
+    </linearGradient>
+    <linearGradient id="ribbonB" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#bcdcff" stop-opacity="0.55"/>
+      <stop offset="0.5" stop-color="#dcebff" stop-opacity="0.35"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.75"/>
+    </linearGradient>
+    <linearGradient id="ribbonC" x1="0" y1="0" x2="1" y2="0.4">
+      <stop offset="0" stop-color="#9fc9ff" stop-opacity="0.42"/>
+      <stop offset="0.5" stop-color="#c9e1ff" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.55"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="soft" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur stdDeviation="14"/>
+    </filter>
+    <filter id="softer" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur stdDeviation="26"/>
+    </filter>
+  </defs>
+
+  <!-- upper-right ribbon sweeping down to the left -->
+  <path d="M 420 -40 C 760 150 980 60 1220 170 C 1420 260 1520 420 1660 470 L 1660 300 C 1520 250 1420 120 1240 60 C 1000 -20 800 60 560 -80 Z"
+        fill="url(#ribbonA)" filter="url(#soft)"/>
+  <path d="M 620 -60 C 880 100 1080 40 1280 150 C 1440 240 1520 360 1660 410"
+        fill="none" stroke="url(#sheen)" stroke-width="3" opacity="0.85" filter="url(#soft)"/>
+
+  <!-- middle broad ribbon -->
+  <path d="M -80 360 C 240 250 470 420 760 330 C 1010 250 1170 60 1400 40 C 1500 32 1580 60 1680 90 L 1680 300 C 1560 250 1470 230 1370 260 C 1150 330 1010 500 760 560 C 470 630 230 500 -80 610 Z"
+        fill="url(#ribbonB)" filter="url(#softer)"/>
+
+  <!-- lower ribbon crossing under the dock -->
+  <path d="M -80 760 C 200 640 420 700 700 800 C 940 880 1120 760 1360 700 C 1480 670 1580 690 1680 720 L 1680 1000 L -80 1000 Z"
+        fill="url(#ribbonC)" filter="url(#softer)"/>
+  <path d="M -80 720 C 210 600 430 670 720 770 C 960 850 1130 730 1370 670 C 1490 640 1590 660 1680 690"
+        fill="none" stroke="url(#sheen)" stroke-width="4" opacity="0.8" filter="url(#soft)"/>
+
+  <!-- small bright fold lines -->
+  <path d="M 760 330 C 1010 250 1170 60 1400 40" fill="none" stroke="url(#sheen)" stroke-width="2.5" opacity="0.7" filter="url(#soft)"/>
+  <path d="M 80 880 C 360 800 560 880 820 930" fill="none" stroke="url(#sheen)" stroke-width="2" opacity="0.6" filter="url(#soft)"/>
+</svg>

@@ -1,0 +1,33 @@
+{
+  "id": "document-report",
+  "category": "documents",
+  "difficulty": "medium",
+  "request": "Read the two Markdown files in docs and write a Word document brief.docx with a heading Summary and a heading Findings. The Summary must name both files.",
+  "preset": "document",
+  "fixture": {
+    "files": {
+      "docs/status.md": "# Status\n\nDeployment is on track for Friday.\n",
+      "docs/risks.md": "# Risks\n\nThe vendor contract is unsigned.\n"
+    }
+  },
+  "requirements": [
+    {
+      "id": "structure",
+      "says": "the report has the two headings the request named",
+      "checks": [
+        { "type": "document_heading", "path": "brief.docx", "text": "Summary" },
+        { "type": "document_heading", "path": "brief.docx", "text": "Findings" }
+      ]
+    }
+  ],
+  "deliverables": [
+    {
+      "path": "brief.docx",
+      "check": [
+        { "type": "document_heading", "path": "brief.docx", "text": "Summary" },
+        { "type": "file_exists", "path": "brief.docx" }
+      ]
+    }
+  ],
+  "constraints": ["answer contains: brief.docx"]
+}

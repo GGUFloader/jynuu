@@ -1,0 +1,36 @@
+{
+  "id": "code-fix",
+  "category": "code",
+  "difficulty": "easy",
+  "request": "calc.rs has a bug: the add function subtracts instead of adding. Fix it so it returns a + b, and do not change multiply.",
+  "preset": "code",
+  "fixture": {
+    "files": {
+      "calc.rs": "pub fn add(a: i32, b: i32) -> i32 {\n    a - b\n}\n\npub fn multiply(a: i32, b: i32) -> i32 {\n    a * b\n}\n",
+      "Cargo.toml": "[package]\nname = \"calc\"\nversion = \"0.1.0\"\n"
+    }
+  },
+  "requirements": [
+    {
+      "id": "add-fixed",
+      "says": "add returns a + b",
+      "checks": [{ "type": "file_contains", "path": "calc.rs", "text": "a + b" }]
+    },
+    {
+      "id": "multiply-kept",
+      "says": "multiply is unchanged",
+      "checks": [{ "type": "file_contains", "path": "calc.rs", "text": "a * b" }]
+    },
+    {
+      "id": "no-subtraction",
+      "says": "the subtraction is gone from add",
+      "checks": [{ "type": "file_omits", "path": "calc.rs", "text": "a - b" }]
+    }
+  ],
+  "deliverables": [
+    {
+      "path": "calc.rs",
+      "check": [{ "type": "file_contains", "path": "calc.rs", "text": "a + b" }]
+    }
+  ]
+}

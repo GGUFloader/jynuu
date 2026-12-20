@@ -1,0 +1,55 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/jynuu-protocol",
+    "crates/jynuu-core",
+    "crates/jynuu-llm",
+    "crates/jynuu-office",
+    "crates/jynuu-store",
+    "crates/jynuu-agent",
+    "crates/jynuu-api",
+    "src-tauri",
+]
+# The UI is a wasm crate with its own workspace; trunk builds it.
+exclude = ["ui"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+
+[workspace.dependencies]
+jynuu-protocol = { path = "crates/jynuu-protocol" }
+jynuu-core = { path = "crates/jynuu-core" }
+jynuu-llm = { path = "crates/jynuu-llm" }
+jynuu-office = { path = "crates/jynuu-office" }
+jynuu-store = { path = "crates/jynuu-store" }
+jynuu-agent = { path = "crates/jynuu-agent" }
+jynuu-api = { path = "crates/jynuu-api" }
+
+async-trait = "0.1"
+axum = { version = "0.8", features = ["ws", "macros"] }
+chrono = { version = "0.4", features = ["serde"] }
+dirs = "7"
+futures-util = "0.3"
+globset = "0.4"
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+rfd = "0.15"
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sysinfo = "0.40"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+walkdir = "2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

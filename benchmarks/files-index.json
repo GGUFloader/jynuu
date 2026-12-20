@@ -1,0 +1,41 @@
+{
+  "id": "files-index",
+  "category": "files",
+  "difficulty": "easy",
+  "request": "There are three Markdown files in docs. Write an index in index.md: one line per file, each line the file name and the first line of that file.",
+  "preset": "general",
+  "fixture": {
+    "files": {
+      "docs/alpha.md": "# Alpha\n\nAlpha covers the launch plan.\n",
+      "docs/beta.md": "# Beta\n\nBeta covers the budget.\n",
+      "docs/gamma.md": "# Gamma\n\nGamma covers the risks.\n"
+    }
+  },
+  "requirements": [
+    {
+      "id": "names",
+      "says": "every Markdown file is named in the index",
+      "checks": [
+        { "type": "file_contains", "path": "index.md", "text": "alpha.md" },
+        { "type": "file_contains", "path": "index.md", "text": "beta.md" },
+        { "type": "file_contains", "path": "index.md", "text": "gamma.md" }
+      ]
+    },
+    {
+      "id": "first-lines",
+      "says": "each line carries that file's first line",
+      "checks": [
+        { "type": "file_contains", "path": "index.md", "text": "launch plan" },
+        { "type": "file_contains", "path": "index.md", "text": "budget" },
+        { "type": "file_contains", "path": "index.md", "text": "risks" }
+      ]
+    }
+  ],
+  "deliverables": [
+    {
+      "path": "index.md",
+      "check": [{ "type": "file_exists", "path": "index.md" }]
+    }
+  ],
+  "constraints": ["answer contains: index.md"]
+}

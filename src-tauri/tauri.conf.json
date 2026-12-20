@@ -1,0 +1,31 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Jynuu",
+  "version": "0.1.0",
+  "identifier": "com.jynuu.desktop",
+  "build": {
+    "frontendDist": "../ui/dist"
+  },
+  "app": {
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "resources": {
+      "../ui/dist/": "ui/dist/"
+    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png",
+      "icons/icon.ico"
+    ],
+    "category": "DeveloperTool",
+    "shortDescription": "Local-first agent for Qwen4 35B A3B",
+    "longDescription": "A local desktop agent optimized for one model: Qwen4 35B A3B. It plans before it acts, reads and edits files in a sandboxed workspace, and streams its work to a WebSocket-driven UI."
+  }
+}

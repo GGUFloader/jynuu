@@ -1,0 +1,22 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Jynuu CUDA",
+  "mainBinaryName": "jynuu-desktop",
+  "identifier": "com.jynuu.desktop.cuda",
+  "bundle": {
+    "targets": [
+      "nsis"
+    ],
+    "resources": {
+      "../ui/dist/": "ui/dist/",
+      "../bin-cuda/": "bin-cuda/"
+    },
+    "shortDescription": "Jynuu GPU (NVIDIA CUDA) desktop agent for Qwen4 35B A3B",
+    "longDescription": "Jynuu is a local-first desktop agent optimized for Qwen4 35B A3B. This GPU build is for NVIDIA graphics cards and bundles the complete CUDA 12 llama-server runtime in bin-cuda (ggml-cuda.dll, cudart, cuBLAS, cuBLASLt), so no separate CUDA install is needed.",
+    "windows": {
+      "webviewInstallMode": {
+        "type": "embedBootstrapper"
+      }
+    }
+  }
+}

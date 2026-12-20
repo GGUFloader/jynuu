@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # src-tauri is a workspace member, so the Linux job compiles the Tauri
+      # shell too and needs WebKitGTK/GTK headers before cargo can check it.
+      # The same list is printed by launch.sh when a desktop build is missing
+      # them on a developer's machine.
+      - name: Install Linux desktop dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      # The channel, the wasm target and the components come from
+      # rust-toolchain.toml, so CI cannot drift from a developer's machine.
+      - name: Install Rust
+        run: rustup show active-toolchain
+
+      - name: Check Linux launcher scripts
+        if: runner.os == 'Linux'
+        run: |
+          for f in launch.sh init.sh scripts/*.sh; do bash -n "$f"; done
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Test
+        run: cargo test --workspace
+
+      - name: Check
+        run: cargo check --workspace
+
+  ui:
+    name: ui (wasm)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: rustup show active-toolchain
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ui/target
+          key: ${{ runner.os }}-ui-${{ hashFiles('ui/Cargo.lock') }}
+
+      - name: Check the UI for wasm
+        working-directory: ui
+        run: cargo check --target wasm32-unknown-unknown

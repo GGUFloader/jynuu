@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The shell has no IPC commands; the window is a frame over the local backend.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
