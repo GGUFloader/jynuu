@@ -288,7 +288,9 @@ downloadable artifacts, or push a `v*` tag to attach them to a GitHub Release.
 The bundle ships the server and the UI; the weights are downloaded from the
 window, and `llama-server` is fetched into `models/` and `bin/` on the machine
 that runs it (`launch.sh` does both for a checkout), which is what keeps the
-installer small.
+installer small. On a manual run, fill in the optional `tag` input to attach
+the packages to that GitHub Release; leave it empty to only build the workflow
+artifacts.
 
 For ready-to-run Windows desktop installers, run
 `scripts/package-desktop.ps1`: it writes a **CPU** setup (compiled with
