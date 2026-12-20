@@ -211,7 +211,7 @@ the handful of turn and feedback settings are read when used.
 | `JYNUU_MAX_CALLS_PER_TURN` | unlimited | Optional call ceiling for a turn; zero is ignored |
 | `JYNUU_TURN_WALL_CLOCK_SECS` | unlimited | Optional wall-clock ceiling for a turn; zero is ignored |
 | `JYNUU_AGENT_STEP_NOTES` | on | `0` disables the short step notes the planned path asks the model for |
-| `JYNUU_FEEDBACK_REPO` | `jynuu/jynuu` | Repository a GitHub-issue feedback goes to |
+| `JYNUU_FEEDBACK_REPO` | `GGUFloader/jynuu` | Repository a GitHub-issue feedback goes to |
 | `JYNUU_FEEDBACK_TOKEN` (or `GITHUB_TOKEN`) | unset | When set, feedback is filed as a GitHub issue instead of written locally |
 | `JYNUU_SERVER_LISTENING` | printed | Set by the server on stdout once listening; read by launchers |
 | `JYNUU_SOFFICE` | found on `PATH` / usual install folders | `soffice` for `scripts/render-check.sh` and `scripts/render-check.ps1` |

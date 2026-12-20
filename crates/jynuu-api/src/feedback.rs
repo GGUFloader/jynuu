@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
 /// Where feedback goes unless the environment names somewhere else.
-pub const DEFAULT_REPO: &str = "jynuu/jynuu";
+pub const DEFAULT_REPO: &str = "GGUFloader/jynuu";
 
 /// The longest message the form will file. Longer is clipped rather than
 /// refused: a person who pasted a stack trace should not have to guess where

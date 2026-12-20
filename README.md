@@ -230,7 +230,7 @@ only needs the runtime and the weights to answer with a real model.
 | `JYNUU_MAX_CALLS_PER_TURN` | unlimited | optional call ceiling for a turn |
 | `JYNUU_TURN_WALL_CLOCK_SECS` | unlimited | optional wall-clock ceiling for a turn |
 | `JYNUU_AGENT_STEP_NOTES` | on | `0` disables the planned path's step notes |
-| `JYNUU_FEEDBACK_REPO` | `jynuu/jynuu` | repository GitHub-issue feedback goes to |
+| `JYNUU_FEEDBACK_REPO` | `GGUFloader/jynuu` | repository GitHub-issue feedback goes to |
 | `JYNUU_FEEDBACK_TOKEN` | unset | when set, feedback is filed as a GitHub issue |
 | `JYNUU_SERVER_LISTENING` | printed | set by the server once listening |
 | `JYNUU_SOFFICE` | found on `PATH` / Program Files | `soffice` for `scripts/render-check.sh` / `.ps1` |
