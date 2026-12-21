@@ -3,14 +3,13 @@
 <img src="assets/brand/jynuu-logo.png" alt="Jynuu" width="420" />
 
 A local-first desktop agent, built for exactly one model: **Qwen4 35B A3B**
-(`UD-Q4_K_M`, two shards). It works inside one folder you choose: it reads and
-edits files in a sandboxed workspace, runs commands behind approval, builds
-`.pptx`, `.docx` and `.xlsx` documents, and streams every step it took beside
-the answer.
+(`UD-Q4_K_M`, two shards). It works inside one folder you choose: it reads,
+edits, refactors, builds and tests source code, runs git, and builds `.pptx`,
+`.docx` and `.xlsx` documents — in a sandboxed workspace, with commands behind
+approval, and streams every step it took beside the answer.
 
 This repository is the whole app: a Rust workspace, a Leptos UI, a Tauri shell
-and the agent that drives them. There is no second implementation and no Python
-in the build.
+and the agent that drives them — one implementation, written in Rust.
 
 ![The Jynuu window](docs/images/window.png)
 
@@ -23,24 +22,37 @@ in the build.
   desktop window run the identical code against the identical API.
 - **One model, one runtime.** Qwen4 35B A3B runs on **stock** llama.cpp.
   `llama-server` runs as a managed child process and is spoken to over
-  HTTP/SSE. No fork, no patch set, no `libclang`.
+  HTTP/SSE — the upstream runtime, unmodified.
 - **A turn is a model-led tool loop.** One constrained model call chooses one
   tool call or a finish; the tool runs through the orchestrator and its result
-  is appended as an observation. No plan is written before the work. The
-  planned path (`planner → (agent ⇄ tools) → answer`) still handles direct
+  is appended as an observation. The model picks each next action directly.
+  The planned path (`planner → (agent ⇄ tools) → answer`) still handles direct
   questions, deterministic fan-out, rollback and the tests.
 - **Done means the environment agrees.** A step's acceptance check is derived
   from the tool and its parameters and probed against the workspace; a run ends
   with a report and a task contract computed from its own steps, not from the
   model's sentence about them.
 - **Tools stay sandboxed.** Every path is resolved against the workspace root
-  and escapes are rejected. Reads and edits run. `shell`, mutating `git` calls
-  and deletions require approval, and the card carries the diff the call would
-  apply. One per-message exception, `full_access`, lets commands in this folder
-  run unasked and is shown in red while on.
-- **Documents are the point.** `jynuu-office` writes `.pptx`, `.docx` and
-  `.xlsx` with no third-party document library, and prints a `.docx` or `.xlsx`
-  to PDF. Each writer validates its output the way a viewer does.
+  and escapes are rejected. All 46 tools sit behind four approval gates
+  (defaults, preset, the UI's active tools, approvals). Reads and edits run.
+  `shell`, mutating `git` calls and deletions require approval, and the card
+  carries the exact diff the call would apply. One per-message exception,
+  `full_access`, lets commands in this folder run unasked and is shown in red
+  while on.
+- **Coding is first-class.** A folder holding source files or a manifest
+  (`Cargo.toml`, `package.json`, `go.mod`, `pyproject.toml`) resolves to the
+  `code` preset, never to an office preset guessed from its files. The code
+  surface includes `code_outline` (symbols with line numbers, without reading
+  the body), `edit` (exact single match unless `replaceAll`), `patch`,
+  `run_tests` (detects Cargo, pytest/unittest, npm or go; returns exit code,
+  pass/fail counts and failure lines; no approval card), read-only `git`,
+  and a `shell` with a plain test/build allowlist. `code`, `refactor`,
+  `debug`, `quick_fix`, `full_stack` and read-only `code_review` presets cover
+  the usual shapes of code work; every write keeps a backup under `_backups/`
+  and rollback restores from it after three regressions in a row.
+- **Documents too.** `jynuu-office` writes `.pptx`, `.docx` and `.xlsx`
+  directly as OOXML, and prints a `.docx` or `.xlsx` to PDF. Each writer
+  validates its output the way a viewer does.
 
 ## Requirements
 
@@ -54,11 +66,9 @@ in the build.
 | Runtime | stock `llama-server` (recent build; see `scripts/fetch-llama-server`) |
 | Desktop on Linux | `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libxdo-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev` — only for the desktop window; browser mode needs none of them |
 
-**No Python.** There is no interpreter to install, no `pip` package, no
-`llama-cpp-python`, and no Python source in the build: the backend, the agent,
-the document writers and the UI are all Rust, and the model runs in a native
-`llama-server` child. `registry::tests::nothing_shipped_needs_a_python_interpreter`
-keeps a tool from quietly reintroducing one.
+**One toolchain.** The backend, the agent, the code tools, the document
+writers and the UI are all Rust, and the model runs in a native `llama-server`
+child.
 
 ## Quick start
 
@@ -242,8 +252,8 @@ The full table with the engine-level details is in
 ## Why `llama-server` instead of in-process bindings
 
 The model runs on stock llama.cpp, so the runtime is a process boundary — one
-child, HTTP and SSE — which builds anywhere, crashes independently of the UI,
-and needs no `libclang`, `cl`, or CUDA toolchain at build time.
+child, HTTP and SSE — which builds anywhere with just the Rust toolchain and
+crashes independently of the UI.
 
 `jynuu-llm::InferenceEngine` is the seam. An in-process backend can be added
 later without touching the agent.

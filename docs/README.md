@@ -4,12 +4,13 @@
 
 Jynuu is a local-first desktop agent that runs one model at a time from a
 catalogue — Qwen4 35B A3B — and works inside one folder the user chooses. It
-plans, reads and edits files in a sandboxed workspace, builds `.pptx`, `.docx`
-and `.xlsx` documents, and streams every step it took beside the answer.
+reads, edits, refactors, builds and tests source code, runs git, builds
+`.pptx`, `.docx` and `.xlsx` documents, and streams every step it took beside
+the answer.
 
 The whole app is in this repository: a Rust workspace, a Leptos UI compiled to
-WebAssembly, a Tauri desktop shell and the agent that drives them. There is no
-second implementation and no Python in the build.
+WebAssembly, a Tauri desktop shell and the agent that drives them — one
+implementation, written in Rust.
 
 ## Where to read what
 
@@ -48,6 +49,11 @@ At the repository root:
 - **Verification is derived from code, not written by the model.** A step is
   `Done` when a probe of the environment says so, and the run ends with a
   report computed from its own steps.
+- **Code and documents are both first-class.** A workspace with source files
+  or a project manifest resolves to the `code` preset; `run_tests`, `git`,
+  `code_outline` and the code/refactor/debug/quick_fix/full_stack/code_review
+  presets sit beside the `jynuu-office` writers. In a code workspace an office
+  preset keeps the shell instead of losing it.
 - **State is split by owner.** Conversations live in SQLite under the data
   directory; a run's resume point lives in `runs/<id>/`; a durable task lives in
   `tasks/<id>/`; what was learned about a folder lives in `workspace-memory/`.

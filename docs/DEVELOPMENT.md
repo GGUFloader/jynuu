@@ -15,11 +15,10 @@ done, and how the benchmark and evaluation tools work.
 | Runtime | stock `llama-server` from a recent llama.cpp build; `scripts/fetch-llama-server` fetches one |
 | Desktop on Linux | `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libxdo-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev` (Tauri's Linux prerequisites; the browser version needs none) |
 
-There is no Python anywhere in the build: no interpreter, no `pip` package, no
-`llama-cpp-python`. The backend, the agent, the document writers and the UI are
+The backend, the agent, its code tools, the document writers and the UI are
 all Rust, and the model runs in a native `llama-server` child. A test
-(`registry::tests::nothing_shipped_needs_a_python_interpreter`) keeps a tool
-from quietly reintroducing one.
+(`registry::tests::nothing_shipped_needs_a_python_interpreter`) keeps every
+tool, script and build step in Rust.
 
 ## Quick start
 
@@ -279,7 +278,7 @@ change and its test, run the checks, write the evidence into
 
 ## Conventions
 
-- **No Python** in any tool, script, build step or document.
+- **Rust only**: every tool, script, build step and document stays in Rust.
 - **The caps live in code**: `crates/jynuu-core/src/config.rs` owns every
   budget; `AGENTS.md` carries the table. A cap that exists only in a document is
   a comment.

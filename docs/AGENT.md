@@ -153,6 +153,45 @@ and the Office tools (`create_presentation`, `revise_presentation`,
 `jynuu-office` and validate what they wrote the way a viewer does; a package
 that would trigger a repair is deleted and reported.
 
+### Coding tools
+
+The code surface is the same registry and the same gates, not a side path:
+
+- **Reading and mapping.** `read` pages a file, and `code_outline` lists the
+  functions, types and modules a source file defines with their line numbers
+  without reading its body (`MAX_SYMBOLS` 400, files over 2 MB are not
+  outlined). `edit` requires `oldString` to match exactly once unless
+  `replaceAll` is true; `patch` applies add/update/delete operations across
+  files; `write` creates or overwrites and `append_line` adds one line.
+- **Running tests.** `run_tests` detects the runner from the project's own
+  manifest (Cargo, pytest/unittest, npm, go), runs it through `shell`'s
+  executor, and returns the exit code, parsed pass/fail counts and the failure
+  lines as one compact report. It runs without an approval card.
+- **The shell allowlist.** `shell` still asks, except for a narrow set of
+  plain test/build commands (`cargo test|check|build|clippy|fmt --check`,
+  `pytest`, `python -m unittest|pytest|py_compile|compileall`, `npm test|run
+  build|run lint`, `go test|build`, `tsc --noEmit` and their siblings). A
+  command containing a shell separator, redirection, pipe, backtick or `%` is
+  never on it.
+- **Git.** `git` runs read-only commands directly (`status`, `diff`, `log`,
+  `show`, `blame`, `rev-parse`, `ls-files`, `describe`, `shortlog`, `grep`, a
+  plain `branch`); mutating calls ask.
+- **Delegation.** `subagent` runs a self-contained task in a child session,
+  `todowrite` keeps the session's todo list, and `cd` changes the working
+  folder for later steps while staying inside the workspace.
+- **Code presets.** `code` (16 steps, reads/edits/builds/tests, office tools
+  stay available), `refactor` (15, safe refactoring with verification after
+  each edit), `debug` (12, error-focused diagnostics), `quick_fix` (4, minimal
+  change), `full_stack` (20, all tools), and `code_review` (10, read-only:
+  blocks every write and shell tool). A workspace with source files or a
+  project manifest (`Cargo.toml`, `package.json`, `go.mod`, `pyproject.toml`,
+  …) resolves to `code`; see the code-workspace rule under presets below.
+- **What "done" means for a change.** The same acceptance probes,
+  verification ladder, `_backups/` and rollback apply to code as to documents.
+  Running `run_tests` early gives the run a failing check to fix and a passing
+  check that a later edit must not break; three regressions in a row restore
+  the affected paths from their backups.
+
 ### Approvals, sandbox and `full_access`
 
 - **Every path is resolved by `tools/sandbox.rs` against the workspace root**;

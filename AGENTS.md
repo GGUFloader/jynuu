@@ -2,7 +2,7 @@
 
 Jynuu is a local-first desktop agent that runs one model at a time from a
 catalogue: Qwen4 35B A3B — the only shipped model. The whole app: an axum
-backend, a Leptos UI, a Tauri shell and the agent. No second implementation, no Python.
+backend, a Leptos UI, a Tauri shell and the agent: one implementation, in Rust.
 
 ## Startup Workflow
 
@@ -181,11 +181,11 @@ paths, `llama-gguf-split.exe`); it is not a brand token.
 
 ## Rules that are tested
 
-- **No Python.** No tool, script, build step or doc may need an interpreter or a
-  `pip` package. `registry::tests::nothing_shipped_needs_a_python_interpreter`
-  enforces it, and `run_python` must not come back.
-- **Documents are the point.** The writers emit real OOXML/PDF with no
-  third-party library, and each validates its output the way a viewer does
+- **Rust only.** Every tool, script, build step and document is Rust.
+  `registry::tests::nothing_shipped_needs_a_python_interpreter` enforces it, and
+  `run_python` stays retired.
+- **Code and documents are both first-class.** The writers emit real OOXML/PDF
+  themselves, and each validates its output the way a viewer does
   (`jynuu_office::ooxml::problems`), deleting what a viewer would repair.
 - **The WebSocket vocabulary is stable.** `jynuu-protocol` is a contract with
   the UI; add variants, do not rename or repurpose them.
