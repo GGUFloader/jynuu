@@ -116,6 +116,27 @@ pub struct TextPart {
     pub open: bool,
 }
 
+/// A call whose text is not typed into the reply - a drafted file body or a
+/// call's JSON - reporting what it has written so far.
+///
+/// This is the proof a long silent write is still going: tokens and characters
+/// climb, the clock ticks, and the tail shows the latest lines. It lives only
+/// while the call is open - `AgentCallEnded` clears it and the tool row that
+/// follows is the result.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OutputProgress {
+    pub call_id: Option<String>,
+    /// What is being written, named the way the reader knows it: "index.html",
+    /// "the call".
+    pub target: String,
+    pub tokens: usize,
+    pub chars: usize,
+    pub tail: String,
+    /// When the first report for this call arrived, so the rate and the clock
+    /// measure this write rather than the turn.
+    pub started_at: f64,
+}
+
 /// One item in a turn's chronological stream: a thought, a tool part, an
 /// activity row or assistant text.
 #[derive(Clone, Debug)]
@@ -156,6 +177,9 @@ pub struct Live {
     /// The plan's text while it is being written, for the drafting panel. Never
     /// the reply: a plan is JSON, and braces in the bubble are the wrong thing.
     pub plan_draft: String,
+    /// The latest report from the call now open, when its output is not typed
+    /// into the reply (a drafted file body or a call's JSON).
+    pub output: Option<OutputProgress>,
     pub plan: Option<Plan>,
     pub plan_goal: Option<String>,
     pub announce: Option<String>,
@@ -979,6 +1003,9 @@ impl Store {
                     live.step = step;
                     live.phase = Some(phase.clone());
                     live.effort = effort.clone();
+                    // Progress belongs to the call that reported it: a new call
+                    // starts with no report until its first token arrives.
+                    live.output = None;
                     close_text(live, None);
                     // A fresh plan or re-plan call re-drafts from nothing.
                     if phase == "planning" || phase == "replanning" {
@@ -1004,6 +1031,7 @@ impl Store {
                 self.live.update(|live| {
                     close_thought(live, Some(&call_id), now);
                     close_text(live, Some(&call_id));
+                    live.output = None;
                 });
             }
             ServerEvent::AgentPlanDraft { content } => {
@@ -1011,6 +1039,29 @@ impl Store {
                     live.active = true;
                     live.announce = None;
                     live.plan_draft.push_str(&content);
+                });
+            }
+            ServerEvent::AgentOutputProgress { call_id, target, tokens, chars, tail, .. } => {
+                let now = now_ms();
+                self.live.update(|live| {
+                    live.active = true;
+                    live.announce = None;
+                    // The clock measures this write, not the turn: a second
+                    // call's rate starts from its own first report.
+                    let started_at = live
+                        .output
+                        .as_ref()
+                        .filter(|output| output.call_id == call_id)
+                        .map(|output| output.started_at)
+                        .unwrap_or(now);
+                    live.output = Some(OutputProgress {
+                        call_id,
+                        target,
+                        tokens,
+                        chars,
+                        tail,
+                        started_at,
+                    });
                 });
             }
             ServerEvent::ProgressAnnounce { content } => {
@@ -1900,6 +1951,56 @@ mod tests {
             });
             assert_eq!(step, Some(Some(3)));
         });
+    }
+
+    fn output_progress(call_id: &str, target: &str, tokens: usize, tail: &str) -> ServerEvent {
+        ServerEvent::AgentOutputProgress {
+            call_id: Some(call_id.into()),
+            step: Some(2),
+            target: target.into(),
+            tokens,
+            chars: tokens * 4,
+            tail: tail.into(),
+        }
+    }
+
+    /// The reported bug, stated as a rule: while a drafted file body streams,
+    /// the window gets a report with the target, the counts and the latest
+    /// text, so the panel moves instead of freezing for the minutes the write
+    /// takes. The tool row that follows the call is the result, so the report
+    /// is cleared when the call ends.
+    #[test]
+    fn a_silent_write_reports_progress_until_its_call_ends() {
+        let store = Store::new();
+        store.apply(started("call_1", "drafting", Some(2), 2048));
+        store.apply(output_progress("call_1", "index.html", 120, "const scene"));
+        store.apply(output_progress("call_1", "index.html", 3_892, "renderer.render(scene, camera);"));
+        store.live.with(|live| {
+            let output = live.output.as_ref().expect("the report is kept while the call is open");
+            assert_eq!(output.target, "index.html");
+            assert_eq!(output.tokens, 3_892);
+            assert_eq!(output.chars, 3_892 * 4);
+            assert_eq!(output.tail, "renderer.render(scene, camera);");
+            assert!(live.active);
+            assert!(live.announce.is_none(), "a report clears the wait label");
+        });
+        store.apply(ended("call_1"));
+        store.live.with(|live| {
+            assert!(live.output.is_none(), "the call ended; its result is the row that follows");
+        });
+    }
+
+    /// Progress belongs to the call that reported it: a new call starts with
+    /// no report, so the previous file's token count never sits under the next
+    /// file's name.
+    #[test]
+    fn progress_from_the_previous_call_does_not_leak_into_the_next() {
+        let store = Store::new();
+        store.apply(started("call_1", "drafting", Some(1), 512));
+        store.apply(output_progress("call_1", "a.txt", 900, "old"));
+        store.apply(ended("call_1"));
+        store.apply(started("call_2", "drafting", Some(2), 512));
+        store.live.with(|live| assert!(live.output.is_none(), "a new call starts blank"));
     }
 
     /// Two calls thinking in the same step stay two disclosures: closing the

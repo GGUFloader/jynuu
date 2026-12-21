@@ -220,7 +220,7 @@ fn Disclosure(
 /// Elapsed time in the coarsest unit that still says something: a thought that
 /// took 90 seconds is "1:30", not "90s", and one that took 5 seconds is not
 /// "0:05".
-fn format_elapsed(millis: f64) -> String {
+pub(crate) fn format_elapsed(millis: f64) -> String {
     let seconds = (millis / 1000.0).max(0.0) as u64;
     if seconds < 60 {
         format!("{seconds}s")

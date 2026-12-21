@@ -860,6 +860,28 @@ pub enum ServerEvent {
     AgentPlanDraft {
         content: String,
     },
+    /// A call whose text is not typed into the reply - a drafted file body or
+    /// a call's JSON - reporting what it has written so far.
+    ///
+    /// Emitted while the call streams, throttled by the transport, so a write
+    /// that takes minutes on a CPU shows tokens arriving instead of a frozen
+    /// panel. The preview is the tail of the output: the reader who opens the
+    /// disclosure sees the latest lines appear, not the whole file replayed.
+    AgentOutputProgress {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        call_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<usize>,
+        /// What is being written, named the way the reader knows it:
+        /// `index.html`, or `the call` when no file is involved.
+        target: String,
+        /// Generated tokens so far in this call.
+        tokens: usize,
+        /// Characters written so far.
+        chars: usize,
+        /// The latest text, clipped to `OUTPUT_PROGRESS_TAIL_CHARS`.
+        tail: String,
+    },
     AgentStarted {
         preset: String,
         workspace: String,
@@ -1548,5 +1570,42 @@ mod tests {
         // still deserializes with defaults.
         let old: ServerEvent = serde_json::from_str(r#"{"type":"context_usage","usage":{}}"#).unwrap();
         assert!(matches!(old, ServerEvent::ContextUsage { usage } if usage.input == 0));
+    }
+
+    #[test]
+    fn output_progress_round_trips_and_keeps_its_optional_fields_optional() {
+        let event = ServerEvent::AgentOutputProgress {
+            call_id: Some("call_7".into()),
+            step: Some(2),
+            target: "index.html".into(),
+            tokens: 3_892,
+            chars: 14_201,
+            tail: "const scene = new THREE.Scene();".into(),
+        };
+        let wire = serde_json::to_value(&event).unwrap();
+        assert_eq!(wire["type"], "agent_output_progress");
+        assert_eq!(wire["target"], "index.html");
+        assert_eq!(wire["tokens"], 3_892);
+        let back: ServerEvent = serde_json::from_value(wire).unwrap();
+        match back {
+            ServerEvent::AgentOutputProgress { call_id, step, target, tokens, chars, tail } => {
+                assert_eq!(call_id.as_deref(), Some("call_7"));
+                assert_eq!(step, Some(2));
+                assert_eq!(target, "index.html");
+                assert_eq!(tokens, 3_892);
+                assert_eq!(chars, 14_201);
+                assert_eq!(tail, "const scene = new THREE.Scene();");
+            }
+            other => panic!("expected agent_output_progress, got {other:?}"),
+        }
+        // A client without a call id still reads the event.
+        let bare: ServerEvent = serde_json::from_str(
+            r#"{"type":"agent_output_progress","target":"the plan","tokens":1,"chars":2,"tail":"{}"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            bare,
+            ServerEvent::AgentOutputProgress { call_id: None, step: None, tokens: 1, .. }
+        ));
     }
 }

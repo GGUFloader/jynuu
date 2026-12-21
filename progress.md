@@ -2,7 +2,7 @@
 
 ## Current State
 
-**Last Updated:** 2026-12-20
+**Last Updated:** 2026-12-21
 **Active Feature:** none.
 
 Shipped state:
@@ -24,6 +24,30 @@ Shipped state:
 - Launch assets: `website/` (GitHub Pages site); `reel/` has the 60 s reel
   (`jynuu-reel.mp4`, `poster.jpg`, `src/`) and the pain-point short
   (`jynuu-pain-short.mp4`, `pain-cover.jpg`, `short/`).
+
+### Visible progress while a file body is written (2026-12-21)
+
+- Reported: a long CPU task "stopped" with no proof of work - the panel froze
+  for 5 min while `draft_body` wrote `index.html` at ~14 tok/s and the user
+  pressed Stop. Log (`%APPDATA%/jynuu/llama-server.log`) showed steady
+  generation; the draft body's `Token` chunks were collected and never shown.
+- `transport::output(target, token)` counts hidden output tokens/chars per call
+  and emits `ServerEvent::AgentOutputProgress { call_id, step, target, tokens,
+  chars, tail }`, throttled to `OUTPUT_PROGRESS_INTERVAL_MS` (300 ms) with the
+  last `OUTPUT_PROGRESS_TAIL_CHARS` (1,200) as a preview. Wired into
+  `planner::{draft_body, complete_step_parameters, repair_after_failure,
+  repair_edit}` and `turn::ask_action_once`; target is the step's `path` or a
+  fallback ("the call", "the file", "the action").
+- UI: `Live.output` + `WritingProgress` panel (header: "Writing index.html",
+  tokens + tok/s, elapsed clock, moving bar; open disclosure shows the latest
+  lines, auto-scrolled). Cleared on `AgentCallEnded` / new call.
+- Tests: `hidden_output_reports_progress_without_streaming_the_body`,
+  `the_progress_preview_keeps_only_the_latest_characters`,
+  `progress_belongs_to_the_call_that_is_open`,
+  `a_draft_reports_its_progress_instead_of_staying_silent`,
+  `a_silent_write_reports_progress_until_its_call_ends`,
+  `progress_from_the_previous_call_does_not_leak_into_the_next`
+  (agent 1108 passed; UI 84 passed; `trunk build --release`).
 
 ### CPU load fix, readable errors, silent launch (2026-12-20)
 

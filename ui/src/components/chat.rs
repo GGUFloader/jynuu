@@ -1,6 +1,6 @@
 //! The conversation column: the transcript, the live turn, and the scroll.
 
-use crate::components::{LiveProcess, PlanDraft, Process, TodoDock};
+use crate::components::{LiveProcess, PlanDraft, Process, TodoDock, WritingProgress};
 use crate::store::{Message, Store};
 use leptos::html;
 use leptos::prelude::*;
@@ -150,6 +150,7 @@ fn LiveTurn() -> impl IntoView {
     let mode = move || live.with(|live| live.mode.clone());
     let has_stream = move || live.with(|live| !live.stream.is_empty());
     let has_draft = move || live.with(|live| !live.plan_draft.is_empty());
+    let has_output = move || live.with(|live| live.output.is_some());
 
     view! {
         <Show when=active>
@@ -169,8 +170,13 @@ fn LiveTurn() -> impl IntoView {
                 // happening: after the planning thought, before the plan lands.
                 <PlanDraft />
 
+                // A call whose text stays out of the reply (a drafted file body
+                // or a call's JSON) still shows tokens, rate, clock and its
+                // latest lines while it writes, instead of a frozen panel.
+                <WritingProgress />
+
                 <Show when=move || {
-                    !has_stream() && plan().is_none() && !has_draft()
+                    !has_stream() && plan().is_none() && !has_draft() && !has_output()
                 }>
                     <div class="wait">
                         <span class="pulse"></span>

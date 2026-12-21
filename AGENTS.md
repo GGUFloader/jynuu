@@ -34,6 +34,7 @@ repository.
 | Session checkpoint | 600 tokens, 64 entries, 200-char line; coverage cursor; revision-checked commit | `CHECKPOINT_*`, `context::checkpoint` |
 | Drafted file body | 12,000 tokens + thinking, 6 a turn | `MAX_TOKENS_DRAFT`, `MAX_DRAFTS_PER_TURN` |
 | Draft file shown | 12,000 chars | `DRAFT_CONTEXT_CHARS` |
+| Hidden output progress | 300 ms throttle / 1,200-char tail | `OUTPUT_PROGRESS_INTERVAL_MS`, `OUTPUT_PROGRESS_TAIL_CHARS`, `transport::output` |
 | Plan workspace listing | 1,200 chars | `WORKSPACE_NOTE_CHARS` |
 | `read` | 2,000 lines / 50 KiB per page; 64,000 observation; folded page restored verbatim; working set window-scaled, 96,000 cap | `read::MAX_READ_LINES`, `read::MAX_READ_BYTES`, `READ_OBSERVATION_CHARS`, `CONTEXT_FILE_CONTEXT_CHARS`, `CONTEXT_FILE_EXCERPT_MIN_CHARS`, `MAX_EXTRACT_CHARS` |
 | Acceptance probe on a step | 240 chars | `ACCEPTANCE_EVIDENCE_CHARS`, `acceptance::apply` |

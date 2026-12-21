@@ -100,12 +100,30 @@ pub struct Transport {
     /// Optional safe-boundary hook installed by the API layer for queued
     /// context requests.
     boundary: Arc<std::sync::Mutex<Option<BoundaryHook>>>,
+    /// Hidden output progress for the open call: tokens and characters counted
+    /// per call and emitted on a throttle.
+    progress: Arc<std::sync::Mutex<OutputProgress>>,
 }
 
 #[derive(Clone, Debug)]
 struct ActiveCall {
     id: String,
     step: Option<usize>,
+}
+
+/// What a call whose output is not typed into the reply - a drafted file body
+/// or a call's JSON - has written so far.
+///
+/// One per transport, reset when the call id changes, so the counters always
+/// belong to the call that is open rather than accumulating across calls.
+#[derive(Default)]
+struct OutputProgress {
+    call_id: Option<String>,
+    target: String,
+    tokens: usize,
+    chars: usize,
+    tail: String,
+    last_emit: Option<std::time::Instant>,
 }
 
 /// Closes the model call when it goes out of scope.
@@ -135,6 +153,7 @@ impl Transport {
             usage: Arc::new(std::sync::Mutex::new(None)),
             checkpoint_revision: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             boundary: Arc::new(std::sync::Mutex::new(None)),
+            progress: Arc::new(std::sync::Mutex::new(OutputProgress::default())),
         }
     }
 
@@ -231,6 +250,7 @@ impl Transport {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .take();
         if let Some(call) = taken {
+            self.clear_progress();
             self.emit(ServerEvent::AgentCallEnded { call_id: call.id });
         }
     }
@@ -240,8 +260,16 @@ impl Transport {
         if active.as_ref().map(|call| call.id == call_id).unwrap_or(false) {
             *active = None;
             drop(active);
+            self.clear_progress();
             self.emit(ServerEvent::AgentCallEnded { call_id: call_id.to_string() });
         }
+    }
+
+    /// Forget the hidden output progress of the call that just closed, so the
+    /// next call's counters start at zero instead of continuing this one's.
+    fn clear_progress(&self) {
+        *self.progress.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            OutputProgress::default();
     }
 
     pub fn token(&self, token: impl Into<String>) {
@@ -328,6 +356,58 @@ impl Transport {
     /// in the drafting panel, never in the reply.
     pub fn plan_draft(&self, content: impl Into<String>) {
         self.emit(ServerEvent::AgentPlanDraft { content: content.into() });
+    }
+
+    /// One token of a call whose text is not typed into the reply: a drafted
+    /// file body or a call's JSON.
+    ///
+    /// Counted and throttled here rather than at each call site, so every
+    /// silent call reports the same way. A whole file at CPU decode speed is
+    /// minutes of tokens nobody sees; this is what lets the window show tokens
+    /// arriving, and the latest lines with them, while the file is still being
+    /// written. Nothing is emitted more often than
+    /// `OUTPUT_PROGRESS_INTERVAL_MS`, so the report stays proof of progress
+    /// instead of becoming a second stream.
+    pub fn output(&self, target: &str, token: &str) {
+        self.output_at(target, token, std::time::Instant::now());
+    }
+
+    fn output_at(&self, target: &str, token: &str, now: std::time::Instant) {
+        let (call_id, step) = self.stamp();
+        let mut progress = self
+            .progress
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if progress.call_id != call_id {
+            *progress = OutputProgress::default();
+            progress.call_id = call_id.clone();
+        }
+        progress.target = target.to_string();
+        progress.tokens += 1;
+        progress.chars += token.chars().count();
+        progress.tail.push_str(token);
+        keep_tail(&mut progress.tail, jynuu_core::config::OUTPUT_PROGRESS_TAIL_CHARS);
+        let due = progress
+            .last_emit
+            .map(|last| {
+                now.duration_since(last).as_millis() as u64
+                    >= jynuu_core::config::OUTPUT_PROGRESS_INTERVAL_MS
+            })
+            .unwrap_or(true);
+        if !due {
+            return;
+        }
+        progress.last_emit = Some(now);
+        let event = ServerEvent::AgentOutputProgress {
+            call_id: progress.call_id.clone(),
+            step,
+            target: progress.target.clone(),
+            tokens: progress.tokens,
+            chars: progress.chars,
+            tail: progress.tail.clone(),
+        };
+        drop(progress);
+        self.emit(event);
     }
 
     /// A plan *revision*. The snapshot is taken here, before the caller keeps
@@ -527,6 +607,21 @@ fn strip_routing_tag(text: &str) -> Option<&str> {
     }
 }
 
+/// Keep only the last `max` characters of a preview, cut on a char boundary.
+///
+/// The tail is what a reader watching a long write looks at - the lines that
+/// just arrived - so it is the end that is kept, never the beginning.
+fn keep_tail(text: &mut String, max: usize) {
+    let count = text.chars().count();
+    if count <= max {
+        return;
+    }
+    let excess = count - max;
+    if let Some((byte, _)) = text.char_indices().nth(excess) {
+        text.drain(..byte);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -677,5 +772,106 @@ mod tests {
             taken.chars().count()
         );
         assert!(taken.ends_with("[truncated]"));
+    }
+
+    /// The reported bug, stated as a rule: a call that writes a whole file
+    /// emits no chat tokens, so without this the panel froze for the minutes
+    /// the file took. The first token reports at once, every later token is
+    /// counted, and the next report waits for the throttle.
+    #[test]
+    fn hidden_output_reports_progress_without_streaming_the_body() {
+        let (transport, sink) = transport();
+        let budget = CallBudget {
+            max_tokens: 12_000,
+            thinking_budget: 2_048,
+            effort: jynuu_core::ReasoningEffort::Medium,
+        };
+        let _call = transport.start_call("drafting", Some(2), &budget);
+        let _ = sink.take(); // the call bracket itself
+        let start = std::time::Instant::now();
+        transport.output_at("index.html", "const a = 1;", start);
+        let first = sink.take();
+        assert_eq!(first.len(), 1, "the first token is reported at once");
+        match &first[0] {
+            ServerEvent::AgentOutputProgress { call_id, step, target, tokens, chars, tail } => {
+                assert_eq!(call_id.as_deref(), Some("call_1"));
+                assert_eq!(*step, Some(2));
+                assert_eq!(target, "index.html");
+                assert_eq!(*tokens, 1);
+                assert_eq!(*chars, 12);
+                assert_eq!(tail, "const a = 1;");
+            }
+            other => panic!("wrong event: {other:?}"),
+        }
+        assert!(
+            !sink.take().iter().any(|event| matches!(event, ServerEvent::Token { .. })),
+            "the body never becomes a chat token"
+        );
+
+        // Within the throttle window: counted, not emitted.
+        transport.output_at("index.html", "\nconst b = 2;", start);
+        assert!(sink.is_empty(), "a burst of tokens does not become a burst of events");
+
+        // Past the window: one report with the accumulated numbers and the tail.
+        let later = start + std::time::Duration::from_millis(
+            jynuu_core::config::OUTPUT_PROGRESS_INTERVAL_MS + 1,
+        );
+        transport.output_at("index.html", "\nconst c = 3;", later);
+        let events = sink.take();
+        assert_eq!(events.len(), 1);
+        match &events[0] {
+            ServerEvent::AgentOutputProgress { tokens, chars, tail, .. } => {
+                assert_eq!(*tokens, 3);
+                assert_eq!(*chars, 38);
+                assert_eq!(tail, "const a = 1;\nconst b = 2;\nconst c = 3;");
+            }
+            other => panic!("wrong event: {other:?}"),
+        }
+    }
+
+    /// The preview is a tail, not a copy of the file: it stays inside its cap,
+    /// cuts on a character boundary, and keeps the newest text.
+    #[test]
+    fn the_progress_preview_keeps_only_the_latest_characters() {
+        let mut text = "é".repeat(jynuu_core::config::OUTPUT_PROGRESS_TAIL_CHARS + 10);
+        keep_tail(&mut text, jynuu_core::config::OUTPUT_PROGRESS_TAIL_CHARS);
+        assert_eq!(text.chars().count(), jynuu_core::config::OUTPUT_PROGRESS_TAIL_CHARS);
+        assert!(text.chars().all(|ch| ch == 'é'));
+
+        let mut small = "abc".to_string();
+        keep_tail(&mut small, 10);
+        assert_eq!(small, "abc");
+    }
+
+    /// A new call starts from zero, and closing a call forgets its counters:
+    /// a second file's progress must not report the first file's tokens.
+    #[test]
+    fn progress_belongs_to_the_call_that_is_open() {
+        let (transport, sink) = transport();
+        let budget = CallBudget {
+            max_tokens: 12_000,
+            thinking_budget: 0,
+            effort: jynuu_core::ReasoningEffort::Medium,
+        };
+        let start = std::time::Instant::now();
+        {
+            let _first = transport.start_call("drafting", Some(1), &budget);
+            transport.output_at("a.txt", "one", start);
+            transport.output_at("a.txt", " two", start);
+        }
+        let _ = sink.take();
+        assert_eq!(transport.progress.lock().unwrap().tokens, 0, "cleared when the call closed");
+
+        let _second = transport.start_call("drafting", Some(2), &budget);
+        transport.output_at("b.txt", "fresh", start);
+        match sink.take().last() {
+            Some(ServerEvent::AgentOutputProgress { target, tokens, chars, tail, .. }) => {
+                assert_eq!(target, "b.txt");
+                assert_eq!(*tokens, 1);
+                assert_eq!(*chars, 5);
+                assert_eq!(tail, "fresh");
+            }
+            other => panic!("wrong event: {other:?}"),
+        }
     }
 }

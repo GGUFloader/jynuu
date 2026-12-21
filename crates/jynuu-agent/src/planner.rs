@@ -1180,16 +1180,22 @@ pub async fn complete_step_parameters(
                 transport.start_call("repairing", Some(step.number), &budget)
             });
             let collected = std::sync::Mutex::new(String::new());
+            let target = writing_target(&step.parameters, "the call");
             let sink = |chunk: jynuu_llm::StreamChunk| match chunk {
                 jynuu_llm::StreamChunk::Reasoning(content) => {
                     if let Some(transport) = transport {
                         transport.reasoning(content);
                     }
                 }
-                jynuu_llm::StreamChunk::Token(token) => collected
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .push_str(&token),
+                jynuu_llm::StreamChunk::Token(token) => {
+                    if let Some(transport) = transport {
+                        transport.output(&target, &token);
+                    }
+                    collected
+                        .lock()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner())
+                        .push_str(&token);
+                }
             };
             let _stats = engine.chat_stream(request, &sink, cancel).await?;
             drop(_call);
@@ -1304,6 +1310,19 @@ const DRAFT_SYSTEM: &str = "You write the contents of one file. Reply with the f
                            one. Write the whole file, not a fragment and not a description of \
                            one.";
 
+/// What a call whose text stays out of the reply is writing, named the way the
+/// reader knows it: the file's path when the step names one, otherwise the
+/// fallback ("the call", "the file").
+fn writing_target(parameters: &Value, fallback: &str) -> String {
+    parameters
+        .get("path")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .unwrap_or(fallback)
+        .to_string()
+}
+
 /// Write the body a step's drafted parameter needs.
 ///
 /// The reply is the file, not JSON. Asking a model to carry a stylesheet inside
@@ -1380,14 +1399,20 @@ pub async fn draft_body(
         ))
         .with_cancel(cancel);
     // Streamed so the thinking arrives while the call runs, under the step it
-    // serves; the body itself is collected and never shown in the reply.
+    // serves; the body itself is collected and never shown in the reply. It is
+    // still reported as progress: a whole file is minutes of tokens on a CPU,
+    // and a panel that does not move for minutes looks like a hung app.
     let collected = std::sync::Mutex::new(String::new());
+    let target = writing_target(input.parameters, "the file");
     let sink = |chunk: jynuu_llm::StreamChunk| match chunk {
         jynuu_llm::StreamChunk::Reasoning(content) => transport.reasoning(content),
-        jynuu_llm::StreamChunk::Token(token) => collected
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push_str(&token),
+        jynuu_llm::StreamChunk::Token(token) => {
+            transport.output(&target, &token);
+            collected
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push_str(&token);
+        }
     };
     let stats = engine.chat_stream(request, &sink, cancel).await?;
     // A reply cut off at the output ceiling is a fragment, not a file. One
@@ -1523,16 +1548,22 @@ pub async fn repair_after_failure(
         request.sampling.temperature = request.sampling.temperature.min(0.2);
     }
     let collected = std::sync::Mutex::new(String::new());
+    let target = writing_target(&step.parameters, "the call");
     let sink = |chunk: jynuu_llm::StreamChunk| match chunk {
         jynuu_llm::StreamChunk::Reasoning(content) => {
             if let Some(transport) = transport {
                 transport.reasoning(content);
             }
         }
-        jynuu_llm::StreamChunk::Token(token) => collected
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push_str(&token),
+        jynuu_llm::StreamChunk::Token(token) => {
+            if let Some(transport) = transport {
+                transport.output(&target, &token);
+            }
+            collected
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push_str(&token);
+        }
     };
     let _stats = engine.chat_stream(request, &sink, cancel).await?;
     let text = collected.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -1612,16 +1643,22 @@ pub async fn repair_edit(
         .with_json_schema(schema.clone())
         .with_cancel(cancel);
     let collected = std::sync::Mutex::new(String::new());
+    let target = writing_target(&step.parameters, "the file");
     let sink = |chunk: jynuu_llm::StreamChunk| match chunk {
         jynuu_llm::StreamChunk::Reasoning(content) => {
             if let Some(transport) = transport {
                 transport.reasoning(content);
             }
         }
-        jynuu_llm::StreamChunk::Token(token) => collected
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push_str(&token),
+        jynuu_llm::StreamChunk::Token(token) => {
+            if let Some(transport) = transport {
+                transport.output(&target, &token);
+            }
+            collected
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push_str(&token);
+        }
     };
     let stats = engine.chat_stream(request, &sink, cancel).await?;
     if stats.truncated {
@@ -2910,6 +2947,52 @@ mod tests {
         .await
         .expect("the engine answers");
         assert!(empty.is_none(), "a blank reply is not an empty file");
+    }
+
+    /// A drafted body never becomes chat text, but it must not be silent
+    /// either: the sink sees a progress report naming the file, with the
+    /// latest text, so the window can show the write moving while it happens.
+    #[tokio::test]
+    async fn a_draft_reports_its_progress_instead_of_staying_silent() {
+        let engine = Arc::new(RepairEngine {
+            replies: std::sync::Mutex::new(vec!["body { color: red; }".to_string()]),
+            seen: Default::default(),
+        });
+        let schema = json!({"type": "object", "required": ["path", "content"]});
+        let parameters = json!({"path": "styles.css"});
+        let sink = crate::transport::CollectingSink::new();
+        let transport = Transport::new(sink.clone());
+        let body = draft_body(
+            engine,
+            &transport,
+            draft_input(&schema, &parameters, "make it colourful"),
+            ReasoningEffort::default(),
+            &CancellationToken::new(),
+        )
+        .await
+        .expect("the engine answers");
+        assert_eq!(body.as_deref(), Some("body { color: red; }"));
+
+        let events = sink.take();
+        let progress: Vec<(String, usize, String)> = events
+            .iter()
+            .filter_map(|event| match event {
+                jynuu_protocol::ServerEvent::AgentOutputProgress {
+                    target, tokens, tail, ..
+                } => Some((target.clone(), *tokens, tail.clone())),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            progress,
+            vec![("styles.css".to_string(), 1, "body { color: red; }".to_string())]
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| matches!(event, jynuu_protocol::ServerEvent::Token { .. })),
+            "the body stays out of the reply"
+        );
     }
 
     /// A body written without the user's own words is the drift this path

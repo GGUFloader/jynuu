@@ -19,6 +19,7 @@ pub(crate) mod thinking_menu;
 mod timeline;
 mod todo;
 mod workspace;
+mod writing;
 
 pub use app::App;
 pub use approval::ApprovalModal;
@@ -39,3 +40,4 @@ pub use tasks::TasksPanel;
 pub use thinking_menu::ThinkingMenu;
 pub use todo::TodoDock;
 pub use workspace::WorkspacePicker;
+pub use writing::WritingProgress;

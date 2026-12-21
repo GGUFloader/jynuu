@@ -240,6 +240,17 @@ pub const MAX_DRAFTS_PER_TURN: usize = 6;
 /// to copy an `oldString` out of a module when an edit is repaired, and far
 /// less than a `read` answer, which is capped at 200,000 chars.
 pub const DRAFT_CONTEXT_CHARS: usize = 12_000;
+/// How often a call whose text is not typed into the reply - a drafted file
+/// body or a call's JSON - reports what it has written, and how much of the
+/// latest text that report carries.
+///
+/// A whole file at CPU decode speed is minutes of tokens that never reach the
+/// transcript, and a panel that does not move for minutes is indistinguishable
+/// from a hung app. The throttle is what keeps the report a proof of progress
+/// rather than a second stream: a few updates a second, each carrying only the
+/// tail a reader could be watching.
+pub const OUTPUT_PROGRESS_INTERVAL_MS: u64 = 300;
+pub const OUTPUT_PROGRESS_TAIL_CHARS: usize = 1_200;
 /// The workspace listing handed to the planner, in characters.
 ///
 /// The planner used to plan against a catalog and nothing else, so it guessed

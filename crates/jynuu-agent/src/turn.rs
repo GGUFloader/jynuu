@@ -1697,10 +1697,15 @@ impl Agent {
         let transport = self.transport.clone();
         let sink = |chunk: jynuu_llm::StreamChunk| match chunk {
             jynuu_llm::StreamChunk::Reasoning(content) => transport.reasoning(content),
-            jynuu_llm::StreamChunk::Token(token) => collected
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .push_str(&token),
+            jynuu_llm::StreamChunk::Token(token) => {
+                // The action JSON never becomes chat text, but it is still the
+                // model working: report it so a long call shows motion.
+                transport.output("the action", &token);
+                collected
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .push_str(&token);
+            }
         };
         let stats = engine.chat_stream(request, &sink, &self.cancel).await?;
         drop(_call);

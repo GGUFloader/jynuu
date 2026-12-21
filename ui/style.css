@@ -1257,6 +1257,42 @@ input, textarea {
   transition: width 220ms linear;
 }
 
+/* A file body being written: the header carries the numbers (tokens, rate,
+   clock) and the open panel shows the latest lines, so a write that takes
+   minutes on a CPU is visibly moving instead of frozen. */
+.writing-panel { margin-bottom: 10px; }
+.writing-track {
+  height: 2px;
+  background: var(--line-soft);
+  overflow: hidden;
+}
+.writing-fill {
+  height: 100%;
+  width: 35%;
+  background: var(--accent);
+  animation: writing-slide 1.4s ease-in-out infinite;
+}
+@keyframes writing-slide {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(320%); }
+}
+.writing-draft {
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 200px;
+  overflow: auto;
+  padding: 9px 12px;
+  background: var(--surface-code);
+  border-top: 1px solid var(--line-soft);
+}
+@media (prefers-reduced-motion: reduce) {
+  .writing-fill { animation: none; width: 100%; opacity: 0.45; }
+}
+
 /* The plan's own text while it is being written. Monospace because it is JSON,
    and dim because it is for the reader who went looking, not the one waiting. */
 .plan-draft {
