@@ -3,7 +3,7 @@
 ## Current State
 
 **Last Updated:** 2026-12-24
-**Active Feature:** none (feat-bulk-organize done).
+**Active Feature:** none (feat-bulk-organize, feat-project-organize done).
 
 Shipped state:
 
@@ -19,75 +19,49 @@ Shipped state:
   (`AppConfig::adopt_ui_dist`).
 - Launch assets: `website/` (GitHub Pages); `reel/` 60 s reel + pain short.
 
-### Bulk file organization for messy folders (2026-12-24, copy-based rewrite)
+### Bulk file organization for messy folders (2026-12-24, copy-based)
 
-- Benchmark scenario "500 messy files -> sort into folders by type and rename
-  clearly". Baseline (unmodified app, real Qwen4 35B, full_access, 240 s cap):
-  wall 243.4 s, timed out, wrote and ran `sort_files.py`, left it loose in
-  root, swept `.jynuu-tools.json` into `Code/`.
-- Current system: `crates/jynuu-agent/src/tools/organize.rs` `organize_files`
-  (category Folder, ON_BY_DEFAULT_TOOLS, `TOOLS_DEFAULTS_VERSION` 18,
-  `requires_approval` false: no approval card). Copy-based and
-  manifest-driven: originals are never renamed, moved, deleted or modified;
-  all writes go to an output folder (`organized` for the workspace root,
-  `<folder>-organized` beside a subfolder, or `output` arg; must differ from
-  the source).
-  - `scan` -> `build_manifest`: stable ids 1..=N in sorted path order, relative
-    path, old_name, extension, bytes, mtime, and a bounded excerpt from
-    `jynuu_office::peek` (titles + text capped at
-    `ORGANIZE_NAME_EXCERPT_TOKENS` x 4 = 400 chars). Unreadable binaries stay
-    in the manifest with empty content and `named: true` (never sent to the
-    model). Manifest saved atomically to `.jynuu/organize/manifest.json` after
-    every batch; `merge_manifest` reuses saved names when the same files are
-    scanned again, so an interrupted naming run resumes only pending files.
-  - Naming: `split_batches` of `ORGANIZE_NAME_BATCH` (40) keeping ids;
-    `run_naming` sends one request at a time (`ORGANIZE_NAME_CONCURRENCY` = 1;
-    a larger `concurrency` arg runs sequentially and adds a note). Fixed
-    `NAMING_SYSTEM_PROMPT` (untrusted content, 2-5 words, no invented facts,
-    no extensions, null if unsure, JSON only) + user prompt `Generate
-    meaningful filenames... FILE DATA:\n\n{"files":[{id,old_name,extension,
-    content}]}`; thinking off (`ReasoningEffort::Off`, budget 0), temperature
-    0.3, `max_tokens = batch * ORGANIZE_NAME_MAX_TOKENS (24) + 16`.
-    `parse_batch_reply` accepts only `{"results":[{"id","new_name"}]}` (fences
-    tolerated); malformed JSON or missing/duplicate/unknown ids reject the
-    whole batch; a failed batch is retried once, then its files keep original
-    names. `apply_batch_results` writes only `new_name` + `named` + `ground`;
-    `accept_model_name` requires 2-5 words, <= 100 chars, no illegal chars or
-    foreign extension, not reserved/weak, every meaningful word grounded in
-    the excerpt (plural-tolerant); invalid/null -> original filename.
-  - `build_plan`: destination folder from `group_by` (`type`, `extension`,
-    `date`, `content` via one `model_folders` call) inside the output; with
-    rename only, the original folder structure is mirrored. Collisions
-    against planned names and existing disk files get `"Name (2)"`; never
-    overwrites. `dry_run` returns the full `- original` / `+ copy` preview
-    without copying.
-  - Execution: re-checks each source is unchanged since scanning, copies,
-    verifies bytes with `same_contents` (removes the copy on mismatch), records
-    `.jynuu/organize/undo-*.json` + `last.json` (`from`, `to`, bytes, ground,
-    `folders_created`). `probe_manifest_moves` (L1 `acceptance::apply`, L2
-    `verification::findings_for`) checks copies exist with the same bytes as
-    their untouched originals, originals still present, and names still
-    grounded; after undo: copies gone, originals present. `{"undo": true}`
-    removes only copies and empty created folders.
-- Config: `ORGANIZE_NAME_EXCERPT_TOKENS` 100, `ORGANIZE_NAME_BATCH` 40,
-  `ORGANIZE_NAME_MAX_TOKENS` 24, `ORGANIZE_NAME_CONCURRENCY` 1; AGENTS.md cap
-  row updated.
-- Tests: `cargo test -p jynuu-agent --lib organize` 23 passed; full
-  `jynuu-agent --lib` 1136 passed; `jynuu-core` 72, `jynuu-protocol` 20,
-  `jynuu-office` 124, `jynuu-api` 46 + 15, `--test crash` 4 passed;
-  `cargo check --workspace --all-targets` clean. Test fixtures live under
-  `%TEMP%/.jynuu-organize-tests/` (hidden, out of the temp-dir code sweep).
-  `organize_files` description trimmed to keep the warm prompt and the
-  `a_folded_read_page_is_restored...` restore budget above their floor.
-- Harness `crates/jynuu-api/examples/messy500.rs`: `gen` writes real readable
-  docx/xlsx/pptx/pdf + md/txt/csv/json/rs/toml/html with topic titles and
-  markers (synthetic bytes only where peek cannot read); `snapshot` finds
-  markers via peek + raw bytes; `verify` checks originals intact and exactly
-  one byte-identical copy per file in the output folder.
-- Superseded earlier design: in-place approval-based `organize_files` with an
-  editable approval table (`DiffPreview.rows`, `ApprovalResponse.edits`,
-  `Tool::prepare`, `ApprovalGate::request_with`); the protocol/UI plumbing
-  stays in the tree but organize no longer requests approval.
+- `crates/jynuu-agent/src/tools/organize.rs` `organize_files` (Folder,
+  ON_BY_DEFAULT_TOOLS, `requires_approval` false): copy-based, manifest-driven;
+  originals are never renamed, moved, deleted or modified; writes go to an
+  output folder (`organized` or `<folder>-organized`, or `output` arg).
+  `scan`/`build_manifest` keeps ids 1..=N, relative path, old_name, extension,
+  bytes, mtime and a ~100-token `jynuu_office::peek` excerpt; unreadable
+  binaries stay `named: true` and are never sent. Manifest is saved atomically
+  to `.jynuu/organize/manifest.json` after each batch and `merge_manifest`
+  resumes pending files. Naming batches of 40 (`ORGANIZE_NAME_BATCH`), fixed
+  `NAMING_SYSTEM_PROMPT`, thinking off, temp 0.3; `parse_batch_reply` is
+  all-or-nothing, one retry per failed batch; `accept_model_name` requires 2-5
+  grounded words, else the original name is kept. Execution re-checks sources,
+  copies, verifies bytes, writes `.jynuu/organize/undo-*.json` + `last.json`;
+  `{"undo": true}` removes copies and empty created folders; `dry_run` previews.
+  `probe_manifest_moves` backs L1/L2 checks. Config: `ORGANIZE_NAME_EXCERPT_TOKENS`
+  100, `ORGANIZE_NAME_BATCH` 40, `ORGANIZE_NAME_MAX_TOKENS` 24,
+  `ORGANIZE_NAME_CONCURRENCY` 1. Harness `crates/jynuu-api/examples/messy500.rs`
+  (`gen`/`snapshot`/`verify`). Superseded in-place approval design stays in
+  protocol/UI only.
+
+### Project-aware layout (2026-12-24)
+
+- `group_by: "project"` (aliases `projects`, `smart`): after naming settles,
+  one `model_projects` call lists `n | final filename | ext` only (no content)
+  and returns `{"projects":[{"name","files"}],"years":[{"year","files"}],"general":[ids]}`.
+  The model decides project folder names, project membership and year
+  membership; code only validates names (`folder_name`: 1-4 words, not
+  reserved, not a bare year; year = 4 digits 1900-2100) and drops illegal or
+  out-of-range entries (project beats year). `project_dir_for` only adds the
+  layout: `Projects/<Project>/<EXT>/`, `By Year/<YYYY>/<EXT>/`, else
+  `General/<EXT>/`; format folder is the upper-cased extension or `Other`.
+  No static project/year detection. Output reports projects/years/General
+  (unclassified) and naming conflicts. `organize_files` description kept at
+  its old length for the warm-prompt and restore-budget tests. Tests: organize
+  29 passed (project/year parse, layout, no-model fallback to General, undo);
+  `jynuu-agent --lib` 1142 passed.
+- Manual run on `C:/jynuu-test-messy500/manual-500` (user's Desktop copy):
+  earlier prompt with two-level project/type layout failed without calling
+  `organize_files` (13 shell steps, stopped at 25,210 > 24,576 token ceiling);
+  corpus has no explicit project field (binaries are 57-byte stubs), and
+  compaction did not rescue the run.
 
 ### Earlier sessions (condensed)
 

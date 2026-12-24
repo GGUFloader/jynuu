@@ -81,6 +81,9 @@ pub enum GroupBy {
     Date,
     /// Topic folders the model chooses from file content.
     Content,
+    /// Project-aware layout from the final filenames only:
+    /// `Projects/<Project>/<EXT>/`, `By Year/<YYYY>/<EXT>/`, `General/<EXT>/`.
+    Project,
 }
 
 impl GroupBy {
@@ -89,16 +92,17 @@ impl GroupBy {
             "" | "type" | "kind" | "category" => Ok(Self::Type),
             "extension" | "ext" => Ok(Self::Extension),
             "date" | "month" => Ok(Self::Date),
-            "content" | "topic" | "topics" | "project" | "subject" => Ok(Self::Content),
+            "content" | "topic" | "topics" | "subject" => Ok(Self::Content),
+            "project" | "projects" | "smart" | "project_type" => Ok(Self::Project),
             other => Err(format!(
-                "unknown group_by \"{other}\"; use \"type\", \"extension\", \"date\" or \"content\""
+                "unknown group_by \"{other}\"; use \"type\", \"extension\", \"date\", \"content\" or \"project\""
             )),
         }
     }
 
     fn folder_for(&self, file: &Path, ext: &str) -> String {
         match self {
-            Self::Type | Self::Content => category_for_ext(ext).to_string(),
+            Self::Type | Self::Content | Self::Project => category_for_ext(ext).to_string(),
             Self::Extension => {
                 if ext.is_empty() {
                     "No Extension".to_string()
@@ -119,6 +123,7 @@ impl GroupBy {
     fn is_destination_folder(&self, name: &str) -> bool {
         match self {
             Self::Type | Self::Content => is_category_folder(name),
+            Self::Project => matches!(name, "Projects" | "By Year" | "General"),
             Self::Date => {
                 let bytes = name.as_bytes();
                 bytes.len() == 7
@@ -1168,6 +1173,218 @@ async fn model_folders(ctx: &ToolContext, manifest: &Manifest) -> FolderOutcome 
     }
 }
 
+/// The format subfolder inside a project, year or general folder: the exact
+/// extension in upper case (`PDF`, `DOCX`, `PNG`, `7Z`), `Other` when there is
+/// no usable extension.
+fn format_folder(ext: &str) -> String {
+    let clean = ext.trim().trim_start_matches('.').trim();
+    if clean.is_empty()
+        || clean.chars().count() > 10
+        || !clean.chars().all(|c| c.is_ascii_alphanumeric())
+    {
+        return "Other".to_string();
+    }
+    clean.to_ascii_uppercase()
+}
+
+fn year_token(digits: &str) -> Option<String> {
+    let candidate = match digits.len() {
+        4 => digits,
+        6 | 8 => &digits[..4],
+        _ => return None,
+    };
+    let year: u32 = candidate.parse().ok()?;
+    (1900..=2100).contains(&year).then(|| candidate.to_string())
+}
+
+/// A year folder name the model proposed: exactly four digits in 1900-2100.
+fn valid_year_name(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.len() != 4 || !trimmed.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    year_token(trimmed)
+}
+
+fn is_year_only(name: &str) -> bool {
+    valid_year_name(name).is_some()
+}
+
+/// The filename a copy will carry: the validated model name or the original
+/// stem, always with the original extension.
+fn final_stem(file: &ManifestFile) -> String {
+    match &file.new_name {
+        Some(name) => name.clone(),
+        None => Path::new(&file.old_name)
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| file.old_name.clone()),
+    }
+}
+
+fn final_filename(file: &ManifestFile) -> String {
+    format!("{}{}", final_stem(file), file.extension)
+}
+
+/// The grouping decisions the model made from the final filenames only:
+/// which files belong to which project (and the project folder name) and
+/// which files belong to which year. Anything unlisted goes to General.
+#[derive(Default)]
+struct ProjectPlan {
+    projects: HashMap<usize, String>,
+    years: HashMap<usize, String>,
+}
+
+/// Destination folder for the project-aware layout. The model decides project
+/// membership, project folder names and year membership; code only validates
+/// the names and adds the format subfolder (`<EXT>`): a project folder
+/// (`Projects/<Project>/<EXT>`) wins over a year, a year goes under
+/// `By Year/<YYYY>/<EXT>`, everything else under `General/<EXT>`.
+fn project_dir_for(file: &ManifestFile, plan: &ProjectPlan) -> String {
+    let format = format_folder(file.extension.trim_start_matches('.'));
+    if let Some(project) = plan.projects.get(&file.id) {
+        return format!("Projects/{project}/{format}");
+    }
+    if let Some(year) = plan.years.get(&file.id) {
+        return format!("By Year/{year}/{format}");
+    }
+    format!("General/{format}")
+}
+
+const PROJECT_SYSTEM_PROMPT: &str = "You organize files into project, year and general folders using only their \
+final filenames and extensions. You never see file contents. For each numbered file you get its \
+final filename and extension.\n\
+- Projects: a named product, client, codebase or workstream clearly stated in one or more \
+filenames and shared by related files. Use the exact project name from the filenames; never \
+invent one. Project names are 1 to 4 words in Title Case. A project wins over a year: a file \
+that names both belongs to the project.\n\
+- Years: files whose filename clearly identifies a year but no project belong to that year \
+folder (YYYY).\n\
+- General: files that cannot be confidently tied to a project or a year. Never guess or force \
+unrelated files into a project or year.\n\
+Reply with JSON only:\n\
+{\"projects\":[{\"name\":\"Jynuu\",\"files\":[1,2]}],\"years\":[{\"year\":\"2024\",\"files\":[3]}],\"general\":[4,5]}\n\
+Every file number appears in at most one list, and only numbers from the list are used.";
+
+/// Parse the model's folder plan strictly: malformed JSON or a reply with
+/// none of the three lists is an error. Illegal project names (paths, reserved
+/// folders, bare years, more than 4 words), invalid years and out-of-range
+/// numbers are dropped; the first listing of a file wins, and a project beats
+/// a year.
+fn parse_project_plan(reply: &str, listed: &[usize]) -> Result<ProjectPlan, String> {
+    let text = reply.trim();
+    let (Some(start), Some(end)) = (text.find('{'), text.rfind('}')) else {
+        return Err("the reply held no JSON object".to_string());
+    };
+    if end <= start {
+        return Err("the reply held no JSON object".to_string());
+    }
+    let value: Value = serde_json::from_str(&text[start..=end])
+        .map_err(|err| format!("the project reply was not valid JSON: {err}"))?;
+    let projects = value.get("projects").and_then(Value::as_array);
+    let years = value.get("years").and_then(Value::as_array);
+    let general = value.get("general").and_then(Value::as_array);
+    if projects.is_none() && years.is_none() && general.is_none() {
+        return Err("the project reply had no projects, years or general list".to_string());
+    }
+    let id_for = |number: &Value| -> Option<usize> {
+        let number = number.as_u64()? as usize;
+        if number == 0 || number > listed.len() {
+            None
+        } else {
+            Some(listed[number - 1])
+        }
+    };
+    let mut plan = ProjectPlan::default();
+    for project in projects.into_iter().flatten() {
+        let Some(name) = project.get("name").and_then(Value::as_str).and_then(folder_name) else {
+            continue;
+        };
+        if is_year_only(&name) || matches!(name.as_str(), "Projects" | "By Year" | "General") {
+            continue;
+        }
+        if name.split_whitespace().count() > 4 {
+            continue;
+        }
+        let Some(files) = project.get("files").and_then(Value::as_array) else { continue };
+        for number in files {
+            if let Some(id) = id_for(number) {
+                plan.projects.entry(id).or_insert_with(|| name.clone());
+            }
+        }
+    }
+    for entry in years.into_iter().flatten() {
+        let Some(year) = entry.get("year").and_then(Value::as_str).and_then(valid_year_name) else {
+            continue;
+        };
+        let Some(files) = entry.get("files").and_then(Value::as_array) else { continue };
+        for number in files {
+            if let Some(id) = id_for(number) {
+                if plan.projects.contains_key(&id) {
+                    continue;
+                }
+                plan.years.entry(id).or_insert_with(|| year.clone());
+            }
+        }
+    }
+    Ok(plan)
+}
+
+enum ProjectOutcome {
+    Plan(ProjectPlan),
+    Unavailable,
+    Failed(String),
+}
+
+/// Project and year detection (`group_by: "project"`): one call over the
+/// final filenames and extensions only - the content excerpt is not sent and
+/// not read again. The model decides the project folder names, which files
+/// belong to each project, and which files belong to a year; everything it
+/// does not list goes to `General`.
+async fn model_projects(ctx: &ToolContext, manifest: &Manifest) -> ProjectOutcome {
+    let Some(model) = ctx.model.clone() else { return ProjectOutcome::Unavailable };
+    let mut lines: Vec<String> = Vec::new();
+    let mut listed: Vec<usize> = Vec::new();
+    let mut budget = 24_000usize;
+    for file in &manifest.files {
+        let ext = if file.extension.is_empty() {
+            "no extension".to_string()
+        } else {
+            file.extension.trim_start_matches('.').to_string()
+        };
+        let line = format!("{} | {} | {}", listed.len() + 1, final_filename(file), ext);
+        let cost = line.chars().count() + 1;
+        if cost > budget {
+            break;
+        }
+        budget -= cost;
+        lines.push(line);
+        listed.push(file.id);
+    }
+    if listed.len() < 2 {
+        return ProjectOutcome::Plan(ProjectPlan::default());
+    }
+    let mut request = ChatRequest::new(
+        Purpose::Chat,
+        vec![
+            ChatMessage::system(PROJECT_SYSTEM_PROMPT),
+            ChatMessage::user(format!("File names:\n{}", lines.join("\n"))),
+        ],
+    )
+    .with_effort(ReasoningEffort::Off)
+    .with_thinking_budget(0)
+    .with_max_tokens((listed.len() * 8 + 64).min(6_144))
+    .with_cancel(&ctx.cancel);
+    request.sampling = Sampling { temperature: 0.2, presence_penalty: 0.0, ..Sampling::agent() };
+    match model.chat(request).await {
+        Ok(reply) => match parse_project_plan(&reply.text, &listed) {
+            Ok(plan) => ProjectOutcome::Plan(plan),
+            Err(err) => ProjectOutcome::Failed(err),
+        },
+        Err(err) => ProjectOutcome::Failed(err.to_string()),
+    }
+}
+
 struct NamingReport {
     batches_total: usize,
     requests_sent: usize,
@@ -1303,6 +1520,7 @@ fn build_plan(
     scan: &Scan,
     manifest: &Manifest,
     folders: &HashMap<usize, String>,
+    project_plan: &ProjectPlan,
 ) -> Vec<CopyItem> {
     let mut reserved: HashSet<String> = HashSet::new();
     let source_keys: HashSet<String> = HashSet::new();
@@ -1331,6 +1549,7 @@ fn build_plan(
                     })
                     .cloned()
                     .unwrap_or_else(|| category_for_ext(file.extension.trim_start_matches('.')).to_string()),
+                GroupBy::Project => project_dir_for(file, project_plan),
                 other => other.folder_for(&from_abs, file.extension.trim_start_matches('.')),
             };
             normalize_dir(&folder)
@@ -1389,6 +1608,89 @@ fn folder_counts(paths: &[String]) -> Vec<(String, usize)> {
         *counts.entry(label).or_insert(0) += 1;
     }
     counts.into_iter().collect()
+}
+
+/// Stage-6 report for the project layout: projects with their format folders,
+/// years, and the General (unclassified) files.
+#[derive(Default)]
+struct ProjectSummary {
+    projects: BTreeMap<String, BTreeMap<String, usize>>,
+    years: BTreeMap<String, usize>,
+    general: BTreeMap<String, usize>,
+}
+
+impl ProjectSummary {
+    fn add(&mut self, rel: &str) {
+        let parts: Vec<&str> = rel.split('/').collect();
+        let Some(ext) = parts.len().checked_sub(2).and_then(|i| parts.get(i)) else { return };
+        let Some(root) = parts.iter().rposition(|p| matches!(*p, "Projects" | "By Year" | "General"))
+        else {
+            return;
+        };
+        let tail = &parts[root..];
+        match (tail.first().copied(), tail.len()) {
+            (Some("Projects"), len) if len >= 4 => {
+                let formats = self.projects.entry(tail[1].to_string()).or_default();
+                *formats.entry(ext.to_string()).or_insert(0) += 1;
+            }
+            (Some("By Year"), len) if len >= 4 => {
+                *self.years.entry(tail[1].to_string()).or_insert(0) += 1;
+            }
+            (Some("General"), len) if len >= 3 => {
+                *self.general.entry(ext.to_string()).or_insert(0) += 1;
+            }
+            _ => {}
+        }
+    }
+
+    fn from_paths(paths: &[String]) -> Self {
+        let mut out = Self::default();
+        for rel in paths {
+            out.add(rel);
+        }
+        out
+    }
+
+    fn general_total(&self) -> usize {
+        self.general.values().sum()
+    }
+
+    fn lines(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if !self.projects.is_empty() {
+            let rows: Vec<String> = self
+                .projects
+                .iter()
+                .map(|(project, formats)| {
+                    let total: usize = formats.values().sum();
+                    let detail: Vec<String> = formats
+                        .iter()
+                        .map(|(ext, count)| format!("{ext} {count}"))
+                        .collect();
+                    format!("{project} ({total}: {})", detail.join(", "))
+                })
+                .collect();
+            out.push(format!("Projects ({}): {}", self.projects.len(), rows.join("; ")));
+        }
+        if !self.years.is_empty() {
+            let rows: Vec<String> = self
+                .years
+                .iter()
+                .map(|(year, count)| format!("{year} ({count})"))
+                .collect();
+            out.push(format!("By Year ({}): {}", self.years.len(), rows.join(", ")));
+        }
+        if !self.general.is_empty() {
+            let rows: Vec<String> = self
+                .general
+                .iter()
+                .map(|(ext, count)| format!("{ext} {count}"))
+                .collect();
+            out.push(format!("General ({}): {}", self.general_total(), rows.join(", ")));
+            out.push(format!("Files in General (unclassified): {}", self.general_total()));
+        }
+        out
+    }
 }
 
 fn read_full(file: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -1751,13 +2053,14 @@ impl Tool for OrganizeFiles {
 
     fn description(&self) -> &'static str {
         "Organize and rename a whole folder of messy files in ONE call, on COPIES: originals are \
-         never renamed, moved, deleted or modified. Scans the folder, keeps ~100 tokens of readable \
-         content per file in a master JSON manifest, names files with the model in batches of 40 \
-         (thinking off), validates every name against the content, copies into an output folder \
-         (grouped by type/extension/date/topic; rename-only keeps the folder structure), never \
-         overwrites (duplicates get 'Name (2)'), verifies each copy and saves an undo manifest \
-         (undo: true removes the copies). dry_run: true returns the full preview without copying. \
-         Prefer this over move_file or shell per file."
+         never modified. Keeps ~100 tokens of readable content per file in a JSON manifest, names \
+         files with the model in batches of 40, validates every name against the content, copies \
+         into an output folder (grouped by type/extension/date/topic/project; rename-only keeps \
+         the folder structure), never overwrites (duplicates get 'Name (2)'), verifies each copy \
+         and saves an undo manifest (undo: true removes the copies). group_by 'project': \
+         Projects/<Project>/<EXT>/, By Year/<YYYY>/<EXT>/, General/<EXT>/ from final names only. \
+         dry_run: true returns the full preview without copying. Prefer this over move_file or \
+         shell per file."
     }
 
     fn schema(&self) -> Value {
@@ -1771,7 +2074,7 @@ impl Tool for OrganizeFiles {
                     "items": {"type": "string", "enum": ["rename", "create_folders", "move_files", "rename_and_move", "no_change"]},
                     "description": "What the user asked for. [\"rename\"] rename copies only and preserve the original folder structure inside the output folder. [\"create_folders\"] or [\"move_files\"] group copies into folders without renaming. [\"rename_and_move\"] both (default when omitted). [\"no_change\"] nothing should be copied. Do not add folder operations unless the user asked to sort or organize into folders."
                 },
-                "group_by": {"type": "string", "enum": ["type", "extension", "date", "content"], "description": "How to group folders when creating folders: 'type' by category (Documents, PDFs, Images..., default), 'extension' by exact extension, 'date' by modified month YYYY-MM, 'content' by topic read from the files"},
+                "group_by": {"type": "string", "enum": ["type", "extension", "date", "content", "project"], "description": "Folder grouping: 'type' category (default), 'extension', 'date' (YYYY-MM), 'content' topic from content, 'project' -> Projects/<Project>/<EXT>/, By Year/<YYYY>/<EXT>/, General/<EXT>/ from final names only"},
                 "batch_size": {"type": "integer", "description": "Files per naming request (default 40)"},
                 "concurrency": {"type": "integer", "description": "Naming requests in flight (default 1; the local engine runs one request at a time)"},
                 "recursive": {"type": "boolean", "description": "Also include files in subfolders (default false)"},
@@ -1851,6 +2154,7 @@ impl Tool for OrganizeFiles {
 
         let mut notes: Vec<String> = Vec::new();
         let mut folders: HashMap<usize, String> = HashMap::new();
+        let mut project_plan = ProjectPlan::default();
         if ops.folders && group_by == GroupBy::Content {
             match model_folders(ctx, &manifest).await {
                 FolderOutcome::Plan(map) => folders = map,
@@ -1875,9 +2179,22 @@ impl Tool for OrganizeFiles {
                 "{invalid} generated name(s) failed validation and were replaced by the original filename"
             ));
         }
+        // The model decides projects and years from the final filenames only,
+        // so this call runs after naming has settled every name.
+        if ops.folders && group_by == GroupBy::Project {
+            match model_projects(ctx, &manifest).await {
+                ProjectOutcome::Plan(plan) => project_plan = plan,
+                ProjectOutcome::Unavailable => {
+                    notes.push("no model attached: no project or year folders were created; every file goes to General by extension".to_string())
+                }
+                ProjectOutcome::Failed(err) => {
+                    notes.push(format!("project and year grouping failed ({err}); every file goes to General by extension"))
+                }
+            }
+        }
         let _ = save_manifest(&ctx.workspace, &mut manifest);
 
-        let plan = build_plan(&ctx.workspace, &target, &output, &scan, &manifest, &folders);
+        let plan = build_plan(&ctx.workspace, &target, &output, &scan, &manifest, &folders, &project_plan);
         let output_rel = rel_slash(&output, &ctx.workspace);
         let named_count = plan.iter().filter(|item| item.new_name.is_some()).count();
         let preview = preview_text(&plan, &manifest, &output_rel);
@@ -2006,10 +2323,29 @@ impl Tool for OrganizeFiles {
         let copied_named = done.iter().filter(|item| item.new_name.is_some()).count();
         let copied_kept = done.len() - copied_named;
         let to_paths: Vec<String> = done.iter().map(|item| item.to_rel.clone()).collect();
-        let folder_lines: Vec<String> = folder_counts(&to_paths)
-            .iter()
-            .map(|(label, count)| format!("{label}: {count}"))
-            .collect();
+        let project_layout = ops.folders && group_by == GroupBy::Project;
+        let folder_lines: Vec<String> = if project_layout {
+            ProjectSummary::from_paths(&to_paths).lines()
+        } else {
+            folder_counts(&to_paths)
+                .iter()
+                .map(|(label, count)| format!("{label}: {count}"))
+                .collect()
+        };
+        let naming_conflicts = if project_layout {
+            done.iter()
+                .filter(|item| {
+                    let Some(source) = by_id.get(&item.id) else { return false };
+                    let actual = Path::new(&item.to_rel)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default();
+                    actual != final_filename(source)
+                })
+                .count()
+        } else {
+            0
+        };
         let mut sample = String::new();
         for item in done.iter().take(ORGANIZE_PREVIEW_ROWS) {
             sample.push_str(&format!("{} -> {}\n", item.from_rel, item.to_rel));
@@ -2044,6 +2380,11 @@ impl Tool for OrganizeFiles {
         );
         if !notes.is_empty() {
             content.push_str(&format!("\nNotes:\n{}\n", notes.join("\n")));
+        }
+        if project_layout {
+            content.push_str(&format!(
+                "\nNaming conflicts resolved with a numeric suffix: {naming_conflicts}\n"
+            ));
         }
         content.push_str(&format!(
             "\nPreview (first {}):\n{}{}",
@@ -2715,6 +3056,133 @@ mod tests {
         assert!(no_model.join("organized/Documents/untitled (1).md").is_file(), "{out:?}");
         assert!(out.content.contains("no model attached: grouped by file type"), "{}", out.content);
         let _ = std::fs::remove_dir_all(&no_model);
+    }
+
+    #[test]
+    fn format_folders_and_years_come_from_names() {
+        assert_eq!(format_folder(".pdf"), "PDF");
+        assert_eq!(format_folder("docx"), "DOCX");
+        assert_eq!(format_folder(".7z"), "7Z");
+        assert_eq!(format_folder(""), "Other");
+        assert_eq!(format_folder(".tar.gz"), "Other");
+        assert_eq!(valid_year_name("2024"), Some("2024".to_string()));
+        assert_eq!(valid_year_name(" 2025 "), Some("2025".to_string()));
+        assert_eq!(valid_year_name("24"), None);
+        assert_eq!(valid_year_name("1800"), None);
+        assert_eq!(valid_year_name("2024-03"), None);
+        assert!(is_year_only("2024"));
+        assert!(!is_year_only("2024 Report"));
+    }
+
+    #[test]
+    fn project_plans_are_parsed_strictly() {
+        let listed = [3usize, 7, 9, 11];
+        let reply = r#"{"projects":[
+                {"name":"Jynuu","files":[1,2,99]},
+                {"name":"GGUF Loader","files":[2,3]},
+                {"name":"Bad/Name","files":[4]},
+                {"name":"2024","files":[4]},
+                {"name":"General","files":[4]},
+                {"name":"one two three four five","files":[4]},
+                {"name":"","files":[1]}
+            ],"years":[
+                {"year":"2025","files":[3,4]},
+                {"year":"24","files":[4]},
+                {"year":"1800","files":[4]},
+                {"year":"2024-03","files":[4]}
+            ],"general":[1]}"#;
+        let plan = parse_project_plan(reply, &listed).unwrap();
+        assert_eq!(plan.projects.get(&3).map(String::as_str), Some("Jynuu"));
+        assert_eq!(plan.projects.get(&7).map(String::as_str), Some("Jynuu"), "first project listing wins");
+        assert_eq!(plan.projects.get(&9).map(String::as_str), Some("GGUF Loader"));
+        assert!(!plan.projects.contains_key(&11), "illegal, year-only, reserved and too-long names are dropped");
+        assert_eq!(plan.projects.len(), 3);
+        assert_eq!(plan.years.get(&11).map(String::as_str), Some("2025"), "only valid years are kept");
+        assert_eq!(plan.years.len(), 1, "a file already in a project is not also put in a year: {:?}", plan.years);
+        assert!(parse_project_plan("no json here", &listed).is_err());
+        assert!(parse_project_plan(r#"{"folders":[]}"#, &listed).is_err());
+        let empty = parse_project_plan(r#"{"projects":[],"years":[],"general":[]}"#, &listed).unwrap();
+        assert!(empty.projects.is_empty() && empty.years.is_empty());
+    }
+
+    #[tokio::test]
+    async fn project_grouping_builds_projects_by_year_and_general() {
+        let root = fixture();
+        std::fs::write(root.join("untitled (1).md"), "# Jynuu Roadmap\n\nMilestones for the Jynuu app.\n").unwrap();
+        std::fs::write(root.join("untitled (2).md"), "# Jynuu 2025 Plan\n\nJynuu release dates.\n").unwrap();
+        std::fs::write(root.join("untitled (3).md"), "# 2024 Taxes\n\nAnnual filing.\n").unwrap();
+        std::fs::write(root.join("photo.png"), b"SYNTHETIC-BINARY payload").unwrap();
+        let originals: Vec<(String, Vec<u8>)> = ["untitled (1).md", "untitled (2).md", "untitled (3).md", "photo.png"]
+            .iter()
+            .map(|name| (name.to_string(), std::fs::read(root.join(name)).unwrap()))
+            .collect();
+        let engine = NamingEngine::new(|user| {
+            if user.starts_with("File names:\n") {
+                assert!(!user.contains("Milestones"), "project detection sees names only: {user}");
+                assert!(user.contains("Jynuu Roadmap.md"), "{user}");
+                assert!(user.contains("photo.png"), "{user}");
+                // Sorted order: 1 photo.png, 2 untitled (1).md, 3 untitled (2).md, 4 untitled (3).md.
+                json!({
+                    "projects":[{"name":"Jynuu","files":[2,3]}],
+                    "years":[{"year":"2024","files":[4]}],
+                    "general":[1]
+                })
+                .to_string()
+            } else {
+                let results: Vec<Value> = batch_files(user)
+                    .iter()
+                    .map(|file| {
+                        let name = match file["old_name"].as_str().unwrap_or("") {
+                            "untitled (1).md" => Some("Jynuu Roadmap"),
+                            "untitled (2).md" => Some("Jynuu 2025 Plan"),
+                            "untitled (3).md" => Some("2024 Taxes"),
+                            _ => None,
+                        };
+                        json!({"id": file["id"], "new_name": name})
+                    })
+                    .collect();
+                json!({"results": results}).to_string()
+            }
+        });
+        let out = OrganizeFiles
+            .execute(&ctx_with_model(&root, engine.clone()), json!({"path": ".", "group_by": "project"}))
+            .await
+            .unwrap();
+        assert_eq!(engine.calls().len(), 2, "one naming call and one project call");
+        let all = walk_all(&root.join("organized"));
+        assert!(root.join("organized/Projects/Jynuu/MD/Jynuu Roadmap.md").is_file(), "{all:?}");
+        assert!(root.join("organized/Projects/Jynuu/MD/Jynuu 2025 Plan.md").is_file(), "project wins over year: {all:?}");
+        assert!(root.join("organized/By Year/2024/MD/2024 Taxes.md").is_file(), "{all:?}");
+        assert!(root.join("organized/General/PNG/photo.png").is_file(), "binary with no project or year: {all:?}");
+        for (name, bytes) in &originals {
+            assert_eq!(&std::fs::read(root.join(name)).unwrap(), bytes, "original {name} untouched");
+        }
+        assert!(out.content.contains("Projects (1): Jynuu (2: MD 2)"), "{}", out.content);
+        assert!(out.content.contains("By Year (1): 2024 (1)"), "{}", out.content);
+        assert!(out.content.contains("General (1): PNG 1"), "{}", out.content);
+        assert!(out.content.contains("unclassified): 1"), "{}", out.content);
+
+        OrganizeFiles.execute(&ctx(&root), json!({"undo": true})).await.unwrap();
+        assert!(!root.join("organized").exists(), "undo removes the copies and created folders");
+        for (name, bytes) in &originals {
+            assert_eq!(&std::fs::read(root.join(name)).unwrap(), bytes, "original {name} untouched after undo");
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn project_grouping_without_a_model_sends_everything_to_general() {
+        let root = fixture();
+        std::fs::write(root.join("2024 Summary.md"), "# 2024 Summary\n\nYear notes.\n").unwrap();
+        std::fs::write(root.join("photo.png"), b"SYNTHETIC-BINARY payload").unwrap();
+        let out = OrganizeFiles
+            .execute(&ctx(&root), json!({"path": ".", "group_by": "project"}))
+            .await
+            .unwrap();
+        assert!(root.join("organized/General/MD/2024 Summary.md").is_file(), "{:?}", walk_all(&root));
+        assert!(root.join("organized/General/PNG/photo.png").is_file());
+        assert!(out.content.contains("no model attached"), "{}", out.content);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[tokio::test]

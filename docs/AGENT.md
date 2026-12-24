@@ -201,10 +201,33 @@ file with its original filename; code never invents a name.
 
 `build_plan` maps every file to its copy destination. With `folders` the folder
 comes from `group_by` - `type` (Documents, PDFs, Spreadsheets, ..., Other),
-`extension` (PDF, PNG, ...), `date` (modified `YYYY-MM`) or `content` (topic
+`extension` (PDF, PNG, ...), `date` (modified `YYYY-MM`), `content` (topic
 folders from one `model_folders` call over one-line hints; unlisted or
-unreadable files keep their type folder) - inside the output folder; with
-`rename` only, the original folder structure is mirrored inside the output.
+unreadable files keep their type folder) or `project` (the smart layout below)
+- inside the output folder; with `rename` only, the original folder structure
+is mirrored inside the output.
+
+`group_by: "project"` (aliases `projects`, `smart`) builds the three-group
+layout `Projects/<Project>/<EXT>/`, `By Year/<YYYY>/<EXT>/` and
+`General/<EXT>/` (format folder = exact extension upper-cased, `Other` when
+there is no usable extension). It runs after naming has settled every name and
+places files from the final filename and extension only - the content excerpt
+is not sent or read again. `model_projects` makes one call (`PROJECT_SYSTEM_PROMPT`,
+thinking off, temperature 0.2) listing `n | final filename | ext` for every
+file and asks the model to decide the project folder names, which files belong
+to each project, which files belong to a year, and which go to General; the
+reply is `{"projects":[{"name","files"}],"years":[{"year","files"}],"general":[ids]}`.
+Code makes no naming or membership decision of its own: `parse_project_plan`
+only validates the model's answer - project names through `folder_name` (1-4
+words, no path separators, not a reserved top-level folder, not a bare year),
+years as four digits 1900-2100 - and drops illegal entries and out-of-range
+ids; the first listing wins and a project beats a year. `project_dir_for`
+puts each file under `Projects/<project>/<EXT>`, `By Year/<year>/<EXT>` or
+`General/<EXT>`. With no model or a failed reply every file goes to
+`General/<EXT>` and a note is added. The tool output carries a stage report:
+projects with their format counts, years, the General total (unclassified),
+naming conflicts resolved with a numeric suffix, and the usual
+copied/renamed/failed counts.
 The output defaults to `organized` for the workspace root or
 `<folder>-organized` beside a subfolder and must differ from the source.
 `unique_destination` resolves collisions against planned names and files
