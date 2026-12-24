@@ -781,6 +781,15 @@
    ],
    "status": "done",
    "evidence": "organize_files group_by 'project' (aliases projects/smart): one model_projects call over final filenames only (no content) returns projects (names chosen by the model), years and general; parse_project_plan validates names/years only, project_dir_for adds Projects/<Project>/<EXT>/, By Year/<YYYY>/<EXT>/, General/<EXT>/, no static project/year decision. Tests: cargo test -p jynuu-agent --lib organize 29 passed; jynuu-agent --lib 1142 passed; prompt-budget tests passed."
+  },
+  {
+   "id": "feat-writing-code-panel",
+   "name": "Writing phase shows code and call JSON in a labelled code panel",
+   "dependencies": [
+    "feat-bulk-organize"
+   ],
+   "status": "done",
+   "evidence": "ui/src/markdown.rs code_panel_html + pretty_json_lenient (partial JSON indent, key order kept), fenced json indented; writing.rs/plan.rs live previews use code panel with language from target; CSS wraps long lines. cd ui && cargo test 92 passed; trunk build --release success; app restarted."
   }
  ]
 }

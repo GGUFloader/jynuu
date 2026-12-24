@@ -63,6 +63,17 @@ Shipped state:
   corpus has no explicit project field (binaries are 57-byte stubs), and
   compaction did not rescue the run.
 
+### Writing panel code preview (2026-12-24)
+
+- `ui/src/markdown.rs`: `code_panel_html(info, code)` renders the labelled
+  `.code-panel` for non-Markdown text; `pretty_json_lenient` indents JSON
+  (including partial streams) keeping key order and string contents; fenced
+  ```json blocks in replies/thoughts are indented too. `writing.rs` and
+  `plan.rs` render the live "Writing" / "Drafting plan" previews through the
+  code panel (language from the target extension, JSON for `the call`/`the
+  plan`); CSS gives `.code-panel pre` shared styles and wraps long lines.
+  Tests: `cd ui && cargo test` 92 passed; `trunk build --release` success.
+
 ### Earlier sessions (condensed)
 
 - 2026-12-22: background jobs persisted (`<data_dir>/background/jobs.json`,

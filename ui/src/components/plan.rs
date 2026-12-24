@@ -4,6 +4,7 @@
 //! drafting panel - proof that a slow plan call is producing rather than stuck,
 //! in a place a curious reader can open and everyone else can ignore.
 
+use crate::markdown;
 use crate::store::Store;
 use leptos::prelude::*;
 
@@ -20,6 +21,10 @@ pub fn PlanDraft() -> impl IntoView {
     let open = RwSignal::new(false);
     let draft = move || live.with(|live| live.plan_draft.clone());
     let size = move || draft().chars().count();
+    let draft_html = move || {
+        let text = draft();
+        markdown::code_panel_html("json", &markdown::pretty_json_lenient(&text))
+    };
     view! {
         <Show when=move || !draft().is_empty()>
             <div class="panel">
@@ -33,7 +38,7 @@ pub fn PlanDraft() -> impl IntoView {
                     <span class="thinking-count">{move || format!("{} chars", size())}</span>
                 </button>
                 <Show when=move || open.get()>
-                    <div class="plan-draft">{draft}</div>
+                    <div class="plan-draft" inner_html=draft_html></div>
                 </Show>
             </div>
         </Show>

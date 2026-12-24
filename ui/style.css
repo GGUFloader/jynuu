@@ -1157,7 +1157,8 @@ input, textarea {
   color: var(--info);
   vertical-align: -1px;
 }
-.md pre {
+.md pre,
+.code-panel pre {
   margin: 0;
   padding: 11px 13px;
   background: none;
@@ -1166,7 +1167,14 @@ input, textarea {
   font-size: 12.4px;
   line-height: 1.55;
 }
-.md pre code { background: none; border: none; padding: 0; font-size: inherit; }
+.md pre code,
+.code-panel pre code {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: inherit;
+  font-family: var(--mono);
+}
 
 /* A fenced block is a labelled panel, not a bare <pre>: the header says what
    language it is, so the reader knows what they are looking at before the
@@ -1276,35 +1284,53 @@ input, textarea {
   0% { transform: translateX(-110%); }
   100% { transform: translateX(320%); }
 }
+/* The live preview of a hidden call is a labelled code panel, the same one a
+   reply uses for a fenced block: the language is in the header and long lines
+   wrap instead of running off the side. */
 .writing-draft {
+  max-height: 220px;
+  overflow: auto;
+  padding: 8px 10px;
+  background: var(--surface-code);
+  border-top: 1px solid var(--line-soft);
+}
+.writing-draft .code-panel,
+.plan-draft .code-panel {
+  margin: 0;
+  border: 1px solid var(--line-soft);
+}
+.writing-draft pre,
+.plan-draft pre {
+  margin: 0;
+  padding: 9px 11px;
+  background: none;
+  border: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   font-family: var(--mono);
   font-size: 12px;
   line-height: 1.5;
   color: var(--text-dim);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-height: 200px;
-  overflow: auto;
-  padding: 9px 12px;
-  background: var(--surface-code);
-  border-top: 1px solid var(--line-soft);
+}
+.writing-draft pre code,
+.plan-draft pre code {
+  background: none;
+  border: none;
+  padding: 0;
+  font-size: inherit;
+  font-family: inherit;
 }
 @media (prefers-reduced-motion: reduce) {
   .writing-fill { animation: none; width: 100%; opacity: 0.45; }
 }
 
-/* The plan's own text while it is being written. Monospace because it is JSON,
-   and dim because it is for the reader who went looking, not the one waiting. */
+/* The plan's own text while it is being written: JSON in flight, indented so
+   the structure is readable, dim because it is for the reader who went looking,
+   not the one waiting. */
 .plan-draft {
-  font-family: var(--mono);
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--text-faint);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
   max-height: 220px;
   overflow: auto;
-  padding: 9px 12px;
+  padding: 8px 10px;
   background: var(--surface-code);
   border-top: 1px solid var(--line-soft);
 }

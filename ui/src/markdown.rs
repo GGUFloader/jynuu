@@ -43,7 +43,34 @@ fn render(markdown: &str, breaks: Breaks) -> String {
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_TASKLISTS);
     let mut events: Vec<Event> = Vec::new();
+    // A code block is buffered until its end so a JSON block can be indented
+    // for the reader. The block is still emitted through pulldown's own
+    // renderer, so escaping and `<pre><code class="language-...">` stay its job.
+    let mut pending: Option<(CodeBlockKind, String)> = None;
     for event in Parser::new_ext(markdown, options) {
+        if let Some((_, body)) = pending.as_mut() {
+            match event {
+                Event::Text(text) => {
+                    body.push_str(&text);
+                    continue;
+                }
+                Event::End(TagEnd::CodeBlock) => {
+                    let (kind, body) = pending.take().unwrap_or((CodeBlockKind::Indented, String::new()));
+                    let info = match &kind {
+                        CodeBlockKind::Fenced(info) => info.as_ref(),
+                        CodeBlockKind::Indented => "",
+                    };
+                    events.push(Event::Html(code_panel_open(info).into()));
+                    let display = pretty_code_body(info, body);
+                    events.push(Event::Start(Tag::CodeBlock(kind)));
+                    events.push(Event::Text(display.into()));
+                    events.push(Event::End(TagEnd::CodeBlock));
+                    events.push(Event::Html("</div>".into()));
+                    continue;
+                }
+                _ => continue,
+            }
+        }
         let event = match event {
             // Raw HTML becomes text, so it renders as the characters the model
             // wrote. Markdown's own output - `<em>`, `<code>`, `<table>` - is
@@ -51,23 +78,7 @@ fn render(markdown: &str, breaks: Breaks) -> String {
             Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw),
             Event::SoftBreak if breaks == Breaks::Hard => Event::HardBreak,
             Event::Start(Tag::CodeBlock(kind)) => {
-                let info = match &kind {
-                    CodeBlockKind::Fenced(info) => info.as_ref(),
-                    CodeBlockKind::Indented => "",
-                };
-                let label = language_label(info);
-                events.push(Event::Html(
-                    format!(
-                        "<div class=\"code-panel\"><div class=\"code-head\"><span class=\"code-lang\">{}</span></div>",
-                        escape(&label)
-                    )
-                    .into(),
-                ));
-                Event::Start(Tag::CodeBlock(kind))
-            }
-            Event::End(TagEnd::CodeBlock) => {
-                events.push(Event::End(TagEnd::CodeBlock));
-                events.push(Event::Html("</div>".into()));
+                pending = Some((kind, String::new()));
                 continue;
             }
             Event::Code(code) if is_file_ref(&code) => {
@@ -84,9 +95,159 @@ fn render(markdown: &str, breaks: Breaks) -> String {
         };
         events.push(event);
     }
+    if let Some((kind, body)) = pending {
+        // A stream that ends mid-fence: render what arrived as a panel too.
+        let info = match &kind {
+            CodeBlockKind::Fenced(info) => info.as_ref(),
+            CodeBlockKind::Indented => "",
+        };
+        events.push(Event::Html(code_panel_open(info).into()));
+        events.push(Event::Start(Tag::CodeBlock(kind)));
+        events.push(Event::Text(body.into()));
+        events.push(Event::End(TagEnd::CodeBlock));
+        events.push(Event::Html("</div>".into()));
+    }
     let mut output = String::with_capacity(markdown.len() + 128);
     html::push_html(&mut output, events.into_iter());
     output
+}
+
+/// The opening of a code panel: a labelled header that wraps the `<pre>`.
+fn code_panel_open(info: &str) -> String {
+    format!(
+        "<div class=\"code-panel\"><div class=\"code-head\"><span class=\"code-lang\">{}</span></div>",
+        escape(&language_label(info))
+    )
+}
+
+/// A fenced block as a complete, escaped code panel. The live "Writing"
+/// panel and the plan draft use this directly: their text is code or JSON in
+/// flight, not Markdown, so it must never be parsed as prose.
+pub fn code_panel_html(info: &str, code: &str) -> String {
+    let token = info
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let class = if !token.is_empty()
+        && token.len() <= 20
+        && token.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '#' | '.'))
+    {
+        format!(" class=\"language-{}\"", escape(&token))
+    } else {
+        String::new()
+    };
+    format!(
+        "<div class=\"code-panel\"><div class=\"code-head\"><span class=\"code-lang\">{}</span></div><pre><code{}>{}</code></pre></div>",
+        escape(&language_label(info)),
+        class,
+        escape(code)
+    )
+}
+
+/// Indent a JSON fence for the reader (one long minified line becomes readable
+/// structure, key order kept); leave every other block alone.
+fn pretty_code_body(info: &str, body: String) -> String {
+    let token = info
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .next()
+        .unwrap_or("");
+    if !token.eq_ignore_ascii_case("json") {
+        return body;
+    }
+    let trimmed = body.trim();
+    if trimmed.starts_with('{') || trimmed.starts_with('[') {
+        pretty_json_lenient(trimmed)
+    } else {
+        body
+    }
+}
+
+/// Indent JSON-like text even while it is still streaming and not valid JSON
+/// yet: each brace, bracket and comma starts a new line, strings are copied
+/// verbatim. Used for the live "Writing" panel and the plan draft so a call's
+/// JSON reads as a structure instead of one continuous line.
+pub fn pretty_json_lenient(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + text.len() / 2);
+    let mut indent = 0usize;
+    let mut in_string = false;
+    let mut escape_next = false;
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if in_string {
+            out.push(ch);
+            if escape_next {
+                escape_next = false;
+            } else if ch == '\\' {
+                escape_next = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => {
+                in_string = true;
+                out.push(ch);
+            }
+            '{' | '[' => {
+                out.push(ch);
+                let closing = if ch == '{' { '}' } else { ']' };
+                // `{}` and `[]` stay on one line, even with whitespace between.
+                let mut look = chars.clone();
+                let mut empty = false;
+                while let Some(&next) = look.peek() {
+                    if next.is_whitespace() {
+                        look.next();
+                    } else if next == closing {
+                        empty = true;
+                        break;
+                    } else {
+                        break;
+                    }
+                }
+                if empty {
+                    while let Some(next) = chars.next() {
+                        if next == closing {
+                            break;
+                        }
+                    }
+                    out.push(closing);
+                } else {
+                    indent += 1;
+                    out.push('\n');
+                    push_indent(&mut out, indent);
+                }
+            }
+            '}' | ']' => {
+                indent = indent.saturating_sub(1);
+                while out.ends_with(' ') || out.ends_with('\n') {
+                    out.pop();
+                }
+                out.push('\n');
+                push_indent(&mut out, indent);
+                out.push(ch);
+            }
+            ',' => {
+                out.push(',');
+                out.push('\n');
+                push_indent(&mut out, indent);
+            }
+            ':' => {
+                out.push(':');
+                out.push(' ');
+            }
+            c if c.is_whitespace() => {}
+            other => out.push(other),
+        }
+    }
+    out.trim().to_string()
+}
+
+fn push_indent(out: &mut String, indent: usize) {
+    for _ in 0..indent {
+        out.push_str("  ");
+    }
 }
 
 /// Escape text that is inserted as raw HTML by this module.
@@ -323,5 +484,45 @@ mod tests {
         let html = to_html("```html\n<script>alert(1)</script>\n```");
         assert!(!html.contains("<script>"), "{html}");
         assert!(html.contains("&lt;script&gt;"), "{html}");
+    }
+
+    /// A JSON fence written as one minified line is indented, so the reader
+    /// sees keys and braces on separate lines instead of a wall of text.
+    #[test]
+    fn a_fenced_json_block_is_indented_for_reading() {
+        let html = to_html("```json\n{\"tool\":\"shell\",\"parameters\":{\"command\":\"dir\"}}\n```");
+        assert!(html.contains("class=\"code-lang\">JSON<"), "{html}");
+        assert!(html.contains("class=\"language-json\""), "{html}");
+        assert!(html.contains("{\n  \"tool\": \"shell\",\n  \"parameters\": {\n    \"command\": \"dir\"\n  }\n}"), "{html}");
+    }
+
+    /// The live preview formatter must survive a partial stream: a cut-off
+    /// value still gets line breaks and never panics.
+    #[test]
+    fn lenient_json_indents_complete_and_partial_text() {
+        let complete = pretty_json_lenient("{\"a\":1,\"b\":[2,3],\"c\":{}}");
+        assert_eq!(complete, "{\n  \"a\": 1,\n  \"b\": [\n    2,\n    3\n  ],\n  \"c\": {}\n}");
+        let partial = pretty_json_lenient("{\"tool\":\"shell\",\"parameters\":{\"command\":\"Get-Child");
+        assert!(partial.starts_with("{\n  \"tool\": \"shell\",\n  \"parameters\": {\n    \"command\": \"Get-Child"), "{partial}");
+    }
+
+    /// Braces and commas inside a string are text, not structure.
+    #[test]
+    fn lenient_json_leaves_string_contents_alone() {
+        let text = pretty_json_lenient("{\"text\":\"a, b } { \\\"quoted\\\"\"}");
+        assert!(text.contains("\"a, b } { \\\"quoted\\\"\""), "{text}");
+        assert!(text.lines().count() >= 3, "{text}");
+    }
+
+    #[test]
+    fn code_panel_html_escapes_and_labels_the_code() {
+        let html = code_panel_html("html", "<div onclick=\"x\">hi</div>");
+        assert!(html.contains("class=\"code-panel\""), "{html}");
+        assert!(html.contains("class=\"code-lang\">HTML<"), "{html}");
+        assert!(html.contains("class=\"language-html\""), "{html}");
+        assert!(!html.contains("<div onclick"), "the code is escaped: {html}");
+        assert!(html.contains("&lt;div onclick=&quot;x&quot;&gt;"), "{html}");
+        let plain = code_panel_html("", "fn main() {}");
+        assert!(plain.contains("class=\"code-lang\">Code<"), "{plain}");
     }
 }

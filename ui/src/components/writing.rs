@@ -9,6 +9,7 @@
 //! disclosure the reader can open.
 
 use crate::components::thinking::format_elapsed;
+use crate::markdown;
 use crate::store::Store;
 use leptos::html;
 use leptos::prelude::*;
@@ -64,6 +65,19 @@ pub fn WritingProgress() -> impl IntoView {
         Some(format_elapsed((now.get() - progress.started_at).max(0.0)))
     });
     let tail = Signal::derive(move || progress().map(|progress| progress.tail).unwrap_or_default());
+    // The preview is code or a call's JSON in flight, so it is shown in the
+    // same labelled code panel as a fenced block in the reply - never as one
+    // continuous line of raw monospace. JSON is indented as it arrives.
+    let draft_html = Signal::derive(move || {
+        let Some(progress) = progress() else { return String::new() };
+        let info = target_language(&progress.target);
+        let body = if info == "json" {
+            markdown::pretty_json_lenient(&progress.tail)
+        } else {
+            progress.tail.clone()
+        };
+        markdown::code_panel_html(info, &body)
+    });
 
     // Keep the newest line in view while the preview is open: the tail slides
     // as text arrives, and a window left at the top would show the oldest
@@ -99,10 +113,38 @@ pub fn WritingProgress() -> impl IntoView {
                     <div class="writing-fill"></div>
                 </div>
                 <Show when=move || open.get()>
-                    <div class="writing-draft" node_ref=preview>{move || tail.get()}</div>
+                    <div class="writing-draft" node_ref=preview inner_html=move || draft_html.get()></div>
                 </Show>
             </div>
         </Show>
+    }
+}
+
+/// The language a hidden call is writing, from the target the transport names:
+/// a file extension (`index.html` -> html) or `the call` / `the plan`, which
+/// are always JSON.
+fn target_language(target: &str) -> &'static str {
+    let name = target.trim();
+    if name.eq_ignore_ascii_case("the call") || name.eq_ignore_ascii_case("the plan") {
+        return "json";
+    }
+    let ext = name.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "html" | "htm" => "html",
+        "rs" => "rust",
+        "ts" | "tsx" => "typescript",
+        "js" | "jsx" => "javascript",
+        "py" => "python",
+        "json" => "json",
+        "toml" => "toml",
+        "yaml" | "yml" => "yaml",
+        "md" | "markdown" => "markdown",
+        "css" => "css",
+        "sh" | "bash" | "zsh" => "bash",
+        "ps1" => "powershell",
+        "sql" => "sql",
+        "xml" => "xml",
+        _ => "",
     }
 }
 
@@ -130,5 +172,15 @@ mod tests {
         assert_eq!(thousands(3_892), "3,892");
         assert_eq!(thousands(12_000), "12,000");
         assert_eq!(thousands(1_234_567), "1,234,567");
+    }
+
+    #[test]
+    fn a_hidden_call_is_previewed_in_its_own_language() {
+        assert_eq!(target_language("the call"), "json");
+        assert_eq!(target_language("the plan"), "json");
+        assert_eq!(target_language("index.html"), "html");
+        assert_eq!(target_language("src\\main.rs"), "rust");
+        assert_eq!(target_language("data.json"), "json");
+        assert_eq!(target_language("README"), "");
     }
 }
