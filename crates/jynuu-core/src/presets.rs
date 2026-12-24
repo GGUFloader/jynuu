@@ -122,6 +122,7 @@ const DECK_TOOLS: &[&str] = &[
     "merge_folder",
     "reveal_file",
     "save_a_copy",
+    "organize_files",
 ];
 
 const DOC_TOOLS: &[&str] = &[
@@ -146,6 +147,7 @@ const DOC_TOOLS: &[&str] = &[
     "export_pdf",
     "reveal_file",
     "save_a_copy",
+    "organize_files",
 ];
 
 const SHEET_TOOLS: &[&str] = &[
@@ -173,6 +175,7 @@ const SHEET_TOOLS: &[&str] = &[
     "export_pdf",
     "reveal_file",
     "save_a_copy",
+    "organize_files",
 ];
 
 const READ_ONLY: &[&str] = &[
@@ -499,6 +502,19 @@ mod tests {
         let deck = get("presentation").unwrap();
         assert!(!deck.allows("create_spreadsheet"));
         assert!(deck.allows("create_presentation"));
+    }
+
+    /// A request that lists file types ("folders for PDFs, images, spreadsheets,
+    /// documents, presentations") can resolve to an office mode, and that mode
+    /// still needs the one-call bulk organizer. Leaving it out is how a messy
+    /// folder ended up with hand-written shell scripts instead.
+    #[test]
+    fn every_office_mode_offers_bulk_organize() {
+        for id in ["presentation", "document", "spreadsheet"] {
+            let preset = get(id).unwrap();
+            assert!(preset.allows("organize_files"), "{id} must offer organize_files");
+            assert!(preset.allows_in("organize_files", true), "{id} keeps it in a code workspace");
+        }
     }
 
     #[test]
