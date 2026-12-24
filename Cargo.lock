@@ -2429,6 +2429,7 @@ dependencies = [
  "jynuu-office",
  "jynuu-protocol",
  "jynuu-store",
+ "png",
  "reqwest 0.12.28",
  "rfd",
  "serde",
@@ -2443,6 +2444,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "wayland-sys",
+ "zip",
 ]
 
 [[package]]
