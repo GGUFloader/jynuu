@@ -85,6 +85,9 @@ pub struct AgentRun {
 
 pub struct RunResult {
     pub text: String,
+    /// The counted outcome of the run: steps, contract and verification. Kept
+    /// out of `text` so the reader sees the model's answer, not a raw dump.
+    pub report: String,
     pub plan: Option<Plan>,
     pub plan_goal: Option<String>,
     pub steps: Vec<ActivityRow>,
@@ -181,6 +184,7 @@ impl Agent {
                     );
                     return Ok(RunResult {
                         text,
+                        report: String::new(),
                         plan: None,
                         plan_goal: None,
                         steps: Vec::new(),
@@ -372,6 +376,7 @@ impl Agent {
             self.transport.token(text.clone());
             return Ok(RunResult {
                 text,
+                report: String::new(),
                 plan: None,
                 plan_goal: None,
                 steps: rows,
@@ -1664,9 +1669,8 @@ impl Agent {
                 meter.elapsed().as_secs_f64() / 60.0
             ));
         }
-        self.transport.notice(report.clone());
-        answer_text = format!("{answer_text}\n\n{report}");
-
+        // The counted report stays in the run result and run state; the
+        // reader sees the model's answer, not a raw dump appended to it.
         // The run is over when the report is written, and the status is what
         // the steps say: a run that lost a step is a failed run even when it
         // answered, because the answer is not the outcome.
@@ -1703,6 +1707,7 @@ impl Agent {
         self.transport.phase("done", Some("done"));
         Ok(RunResult {
             text: answer_text,
+            report,
             plan_goal: Some(plan.goal.clone()),
             plan: Some(plan),
             steps: rows,
@@ -3124,6 +3129,7 @@ pub(crate) fn local_note(step: &PlanStep, summary: &str) -> Option<String> {
             .emit(jynuu_protocol::ServerEvent::AgentStopped { reason: Some("cancelled".into()) });
         RunResult {
             text: text.to_string(),
+            report: String::new(),
             plan: Some(plan.clone()),
             plan_goal: Some(plan.goal.clone()),
             steps: rows,
@@ -4844,9 +4850,9 @@ mod tests {
         assert_eq!(step.status, StepStatus::Failed);
         assert_eq!(step.attempts, RETRIES_PER_JOB, "three attempts, no more");
         assert!(
-            result.text.contains("after 3 attempts"),
+            result.report.contains("after 3 attempts"),
             "the report says how many attempts bought the failure: {}",
-            result.text
+            result.report
         );
         assert_eq!(
             result.steps.iter().filter(|row| row.kind == "tool_result").count(),
@@ -5036,9 +5042,9 @@ mod tests {
             .expect("the turn completes");
 
         assert!(
-            result.text.contains("Not produced: report.md"),
+            result.report.contains("Not produced: report.md"),
             "the reply has to name what was owed: {}",
-            result.text
+            result.report
         );
         assert!(
             !workspace.join("report.md").exists(),
@@ -5084,14 +5090,14 @@ mod tests {
         let result = agent.run(run).await.expect("the turn completes");
 
         assert!(
-            result.text.contains("Requirements: 1 of 2 satisfied"),
+            result.report.contains("Requirements: 1 of 2 satisfied"),
             "the read is done and the file is owed: {}",
-            result.text
+            result.report
         );
         assert!(
-            result.text.contains("[2] report.md - one line per file (pending: no step wrote it)"),
+            result.report.contains("[2] report.md - one line per file (pending: no step wrote it)"),
             "the file the request named is named back: {}",
-            result.text
+            result.report
         );
 
         let saved = crate::run_state::load(&runs, "run_contract").expect("the run is saved");
@@ -5165,9 +5171,9 @@ mod tests {
         assert!(reason.contains("not being run again"), "{reason}");
         assert!(reason.contains("already failed 3 times"), "{reason}");
         assert!(
-            result.text.contains("not being run again"),
+            result.report.contains("not being run again"),
             "the report names the refusal: {}",
-            result.text
+            result.report
         );
         // The advice is not decoration: it is the one sentence that tells the
         // reader a retry is happening, and it is said once per call - before
@@ -5539,9 +5545,9 @@ mod tests {
         let result = agent.run(run).await.expect("the turn completes");
 
         assert!(
-            result.text.contains("Stopped at: the turn's ceiling of 2 model calls"),
+            result.report.contains("Stopped at: the turn's ceiling of 2 model calls"),
             "the stop is part of the report: {}",
-            result.text
+            result.report
         );
         let plan = result.plan.expect("the turn has a plan");
         let ran = plan
@@ -5596,9 +5602,9 @@ mod tests {
         first.run = Some(crate::run_state::Active::new(&runs, state));
         let stopped = agent.run(first).await.expect("the turn completes");
         assert!(
-            stopped.text.contains("Stopped at:"),
+            stopped.report.contains("Stopped at:"),
             "the first turn stopped: {}",
-            stopped.text
+            stopped.report
         );
         assert!(workspace.join("one.txt").exists(), "the work it could afford is on disk");
         assert!(!workspace.join("two.txt").exists(), "and the rest is not");
@@ -5616,9 +5622,9 @@ mod tests {
         let done = agent.run(second).await.expect("the resumed turn completes");
         assert!(workspace.join("two.txt").exists(), "the resumed turn wrote the rest");
         assert!(
-            !done.text.contains("Stopped at:"),
+            !done.report.contains("Stopped at:"),
             "and it did not stop again: {}",
-            done.text
+            done.report
         );
         let plan = done.plan.expect("the resumed turn has a plan");
         let skipped = plan
@@ -6999,8 +7005,8 @@ mod tests {
 
         // The per-task section is the point: the run-wide count cannot say
         // which of three tasks did not finish.
-        assert!(result.text.contains("Tasks:"), "{}", result.text);
-        assert!(result.text.contains("- write b.md: done 1/1, wrote b.md"), "{}", result.text);
+        assert!(result.report.contains("Tasks:"), "{}", result.report);
+        assert!(result.report.contains("- write b.md: done 1/1, wrote b.md"), "{}", result.report);
 
         // The branch draft saw its own task and the tasks already done - not
         // the request's other work, and not the first task's raw results.
@@ -7158,14 +7164,14 @@ mod tests {
         assert_eq!(roots[1].status, StepStatus::Pending, "not started, not failed");
         assert_eq!(roots[2].status, StepStatus::Pending);
         assert!(
-            result.text.contains("write b.md: not started"),
+            result.report.contains("write b.md: not started"),
             "the report says the task did not start: {}",
-            result.text
+            result.report
         );
         assert!(
-            !result.text.contains("write b.md: failed"),
+            !result.report.contains("write b.md: failed"),
             "a task the turn could not afford did not fail: {}",
-            result.text
+            result.report
         );
         let _ = std::fs::remove_dir_all(&workspace);
     }

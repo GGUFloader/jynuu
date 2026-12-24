@@ -74,6 +74,17 @@ Shipped state:
   plan`); CSS gives `.code-panel pre` shared styles and wraps long lines.
   Tests: `cd ui && cargo test` 92 passed; `trunk build --release` success.
 
+### Answer-only transcript (2026-12-24)
+
+- The run report (`Done: N/M (verified ...)`, task digests, contract,
+  verification, `Final status`) is no longer appended to the reply or emitted
+  as a notice: `RunResult.report` keeps it for the run state and diagnostics,
+  `RunResult.text` is the model's answer. `turn.rs` / `agent.rs` updated.
+- `ui/src/store.rs`: `is_run_report` / `strip_run_report` hide report notices
+  and strip a stored report tail from old assistant messages, so existing
+  transcripts read cleanly too. Tests: UI 95 passed, `jynuu-agent --lib` 1142
+  passed; desktop rebuilt and restarted.
+
 ### Earlier sessions (condensed)
 
 - 2026-12-22: background jobs persisted (`<data_dir>/background/jobs.json`,

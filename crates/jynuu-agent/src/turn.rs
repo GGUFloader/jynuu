@@ -1585,9 +1585,8 @@ impl Agent {
                 meter.elapsed().as_secs_f64() / 60.0
             ));
         }
-        self.transport.notice(report.clone());
-        answer_text = format!("{answer_text}\n\n{report}");
-
+        // The counted report is kept for the run state and diagnostics; the
+        // reader sees the model's own answer, not a raw dump appended to it.
         let context_stopped = matches!(stopped, Some(Stop::Context(_)));
         let failed = plan.steps.iter().any(|step| step.status == StepStatus::Failed)
             || (!missing.is_empty() && !context_stopped)
@@ -1612,6 +1611,7 @@ impl Agent {
         self.transport.phase("done", Some("done"));
         Ok(RunResult {
             text: answer_text,
+            report,
             plan_goal: Some(plan.goal.clone()),
             plan: Some(plan),
             steps: rows,
@@ -2721,7 +2721,7 @@ mod tests {
         let result = agent.run_loop(run).await.expect("the loop stops cleanly");
 
         assert_eq!(engine.calls(), vec!["act", "answer"]);
-        assert!(result.text.contains("Stopped at:"), "{}", result.text);
+        assert!(result.report.contains("Stopped at:"), "{}", result.report);
         let plan = result.plan.expect("the plan is kept");
         assert_eq!(plan.steps.len(), 2, "one action step and the answer step");
         assert_eq!(plan.steps[1].status, StepStatus::Done);
@@ -2845,9 +2845,9 @@ mod tests {
             "drafted body"
         );
         assert!(
-            !result.text.contains("Final status: FAILED"),
+            !result.report.contains("Final status: FAILED"),
             "a recovered failure does not fail the turn: {}",
-            result.text
+            result.report
         );
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -2989,9 +2989,9 @@ mod tests {
                 .contains("Exit code: 1")
         );
         assert!(
-            !result.text.contains("Final status: FAILED"),
+            !result.report.contains("Final status: FAILED"),
             "a non-zero exit is data, not a failed requirement: {}",
-            result.text
+            result.report
         );
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -3412,7 +3412,7 @@ mod tests {
             "{}",
             result.text
         );
-        assert!(result.text.contains("Stopped at:"), "{}", result.text);
+        assert!(result.report.contains("Stopped at:"), "{}", result.report);
         let plan = result.plan.expect("the plan is kept");
         assert!(
             plan.steps.iter().filter(|step| step.tool.is_some()).all(|step| step.status == StepStatus::Done),

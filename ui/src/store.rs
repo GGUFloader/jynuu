@@ -29,6 +29,55 @@ fn now_ms() -> f64 {
     }
 }
 
+/// The raw outcome block a run used to append after the model's answer:
+/// `Done: 6/6 (verified 1, unverified 5)`, task digests, contract and
+/// verification lines. It is diagnostic, not conversation; the transcript
+/// shows the model's own answer.
+pub fn is_run_report(text: &str) -> bool {
+    let first = text.trim_start().lines().next().unwrap_or("").trim();
+    let Some(rest) = first.strip_prefix("Done: ") else {
+        return false;
+    };
+    let mut parts = rest.splitn(2, ' ');
+    let counts = parts.next().unwrap_or("");
+    let tail = parts.next().unwrap_or("");
+    !counts.is_empty()
+        && counts.contains('/')
+        && counts.chars().all(|c| c.is_ascii_digit() || c == '/')
+        && tail.starts_with("(verified ")
+}
+
+/// Remove an appended run report from a stored reply. Only a report that
+/// starts its own paragraph counts: a sentence that merely begins with
+/// "Done: 3/4 (verified" mid-answer is left alone.
+pub fn strip_run_report(text: &str) -> String {
+    let mut offset = 0usize;
+    for line in text.split_inclusive('\n') {
+        let start = offset;
+        offset += line.len();
+        if !is_run_report(line) {
+            continue;
+        }
+        if start == 0 {
+            return String::new();
+        }
+        // Include the blank separator line(s) before the report.
+        let bytes = text.as_bytes();
+        let mut begin = start;
+        let mut newlines = 0;
+        while begin > 0 && bytes[begin - 1] == b'\n' && newlines < 2 {
+            begin -= 1;
+            newlines += 1;
+        }
+        if newlines >= 2 {
+            return text[..begin].trim_end().to_string();
+        }
+        // Not preceded by a blank line: it is part of the answer's prose.
+        return text.to_string();
+    }
+    text.to_string()
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[allow(dead_code)] // ToolCall/ToolResult remain for the legacy ordered_rows tests.
 pub enum RowKind {
@@ -377,12 +426,13 @@ fn close_text(live: &mut Live, call_id: Option<&str>) {
 /// Make sure the final answer is in the timeline even when the server sent it
 /// only in `MessageComplete` (an old server or a non-streamed reply).
 fn ensure_text(live: &mut Live, content: &str) {
+    let content = strip_run_report(content);
     if content.is_empty() {
         return;
     }
     if let Some(index) = live.stream.iter().rposition(|entry| matches!(entry.entry, Entry::Text(_))) {
         if let Entry::Text(text) = &mut live.stream[index].entry {
-            text.text = content.to_string();
+            text.text = content;
             text.open = false;
         }
     } else {
@@ -391,7 +441,7 @@ fn ensure_text(live: &mut Live, content: &str) {
             Entry::Text(TextPart {
                 call_id: None,
                 step: None,
-                text: content.to_string(),
+                text: content,
                 open: false,
             }),
         );
@@ -1071,6 +1121,11 @@ impl Store {
                 self.live.update(|live| live.announce = Some(content));
             }
             ServerEvent::ProgressNotice { content, step } => {
+                // A run's raw outcome report is diagnostic; the transcript
+                // keeps the model's answer, not the appended dump.
+                if is_run_report(&content) {
+                    return;
+                }
                 self.live.update(|live| {
                     live.active = true;
                     live.announce = None;
@@ -1237,6 +1292,8 @@ impl Store {
                 plan_goal,
                 ..
             } => {
+                // The raw outcome report stays out of the transcript.
+                let content = strip_run_report(&content);
                 // Close any call still open (a cancelled turn or an old
                 // server), so its thought is finished in the stored message.
                 let mut live = self.live.get_untracked();
@@ -1464,6 +1521,10 @@ impl Store {
                             "change" | "step" => RowKind::Change,
                             _ => continue,
                         };
+                        // A stored outcome report is not part of the work.
+                        if kind == RowKind::Notice && is_run_report(&row.content) {
+                            continue;
+                        }
                         let success = if row.kind == "tool_result" {
                             row.success.or(Some(true))
                         } else {
@@ -1485,7 +1546,11 @@ impl Store {
                     stream.push(StreamEntry { id: next_id, entry });
                     next_id += 1;
                 }
-                let content = message.content;
+                let content = if message.role == "assistant" {
+                    strip_run_report(&message.content)
+                } else {
+                    message.content
+                };
                 if message.role == "assistant" && !content.is_empty() {
                     stream.push(StreamEntry {
                         id: next_id,
@@ -1712,6 +1777,35 @@ pub fn todo_progress(plan: &Plan) -> TodoProgress {
 mod tests {
     use super::*;
     use jynuu_protocol::{PlanStep, StepStatus};
+
+    #[test]
+    fn an_appended_run_report_is_stripped_from_a_stored_answer() {
+        let answer = "The invoice is in invoice.html.\n\nDone: 6/6 (verified 1, unverified 5)\nTasks:\n- build: done\nRequirements: 1 of 1 satisfied\nVerification:\n- L1 Execution: 1 passed\nFinal status: COMPLETE";
+        assert_eq!(strip_run_report(answer), "The invoice is in invoice.html.");
+        assert!(is_run_report("Done: 6/6 (verified 1, unverified 5)\nTasks:\n- build"));
+        assert!(!is_run_report("The invoice is in invoice.html."));
+    }
+
+    #[test]
+    fn prose_that_merely_mentions_done_counts_is_kept() {
+        let answer = "All tests pass.\nDone: 6/6 (verified 1, unverified 5) means six steps ran.";
+        assert_eq!(strip_run_report(answer), answer);
+        assert_eq!(strip_run_report("Just an answer."), "Just an answer.");
+        assert_eq!(strip_run_report("Done: 2/2 (verified 2, unverified 0)"), "");
+    }
+
+    #[test]
+    fn a_stored_report_notice_is_not_drawn_in_the_timeline() {
+        let store = Store::new();
+        store.apply(ServerEvent::ProgressNotice {
+            content: "Done: 6/6 (verified 1, unverified 5)\nFinal status: COMPLETE".into(),
+            step: Some(1),
+        });
+        assert!(
+            store.live.with(|live| live.stream.is_empty()),
+            "the outcome report is not a row"
+        );
+    }
 
     fn row(kind: RowKind, content: &str, step: Option<usize>) -> Row {
         Row {
