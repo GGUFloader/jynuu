@@ -473,6 +473,8 @@ pub struct Message {
     /// The work of this turn in the order it happened, thoughts included.
     pub stream: Vec<StreamEntry>,
     pub cancelled: bool,
+    /// The turn paused at a limit with work left; the run can be resumed.
+    pub paused: bool,
     pub turn: usize,
 }
 
@@ -1230,6 +1232,7 @@ impl Store {
                 message_id,
                 content,
                 cancelled,
+                paused,
                 plan,
                 plan_goal,
                 ..
@@ -1253,6 +1256,7 @@ impl Store {
                         plan_goal,
                         stream,
                         cancelled,
+                        paused,
                         turn,
                     });
                 });
@@ -1499,6 +1503,7 @@ impl Store {
                     plan_goal: message.plan_goal,
                     stream,
                     cancelled: false,
+                    paused: message.paused,
                     turn,
                 }
             })
@@ -2050,6 +2055,7 @@ mod tests {
             tokens_used: 1,
             duration_ms: 1,
             cancelled: false,
+            paused: false,
             plan: None,
             plan_goal: None,
         });
@@ -2165,6 +2171,7 @@ mod tests {
             tokens_used: 2,
             duration_ms: 1,
             cancelled: false,
+            paused: false,
             plan: None,
             plan_goal: None,
         });
@@ -2197,6 +2204,7 @@ mod tests {
             content: "done".into(),
             plan: None,
             plan_goal: None,
+            paused: false,
             steps: rows,
             created_at: String::new(),
         }]);
@@ -2225,6 +2233,38 @@ mod tests {
                 other => panic!("wrong entry: {other:?}"),
             }
         });
+    }
+
+    /// A paused turn reaches the transcript with its status, and a reloaded
+    /// conversation keeps it: the header tag does not depend on the reply
+    /// text.
+    #[test]
+    fn a_paused_turn_keeps_its_status_live_and_after_a_reload() {
+        let store = Store::new();
+        store.apply(ServerEvent::MessageComplete {
+            message_id: "msg_1".into(),
+            content: "Stopped after 4 of 4 model calls".into(),
+            tokens_used: 1,
+            duration_ms: 1,
+            cancelled: false,
+            paused: true,
+            plan: None,
+            plan_goal: None,
+        });
+        assert!(store.messages.with(|messages| messages[0].paused));
+
+        store.hydrate(vec![jynuu_protocol::StoredMessage {
+            id: "msg_2".into(),
+            session_id: "s".into(),
+            role: "assistant".into(),
+            content: "Stopped after 4 of 4 model calls".into(),
+            plan: None,
+            plan_goal: None,
+            paused: true,
+            steps: serde_json::json!([]),
+            created_at: String::new(),
+        }]);
+        assert!(store.messages.with(|messages| messages[0].paused));
     }
 
     // --- the to-do tracker --------------------------------------------------
@@ -2326,6 +2366,7 @@ mod tests {
             plan_goal: None,
             stream: Vec::new(),
             cancelled: false,
+            paused: false,
             turn: 1,
         }]);
         let active = active_plan(&store).expect("the finished plan stays on the dock");

@@ -65,6 +65,13 @@ pub fn action_prompt(input: &ActionInput<'_>) -> String {
             input.workspace_note
         )
     };
+    let bulk_rule = if input.tool_names.iter().any(|name| name == "organize_files") {
+        "         - Bulk file jobs: call organize_files once to sort and rename a whole folder; \
+         do not loop move_file or write a script for it. After it succeeds, do not list or read \
+         the output folder or the manifest; answer from its result.\n"
+    } else {
+        ""
+    };
     let documents = if input.documents.is_empty() {
         String::new()
     } else {
@@ -108,10 +115,12 @@ pub fn action_prompt(input: &ActionInput<'_>) -> String {
          - Do not repeat a call that just failed with the same arguments. Do not invent data.\n\
          {workspace}\
          {mode_note}\
+         {bulk_rule}\
          {documents}\n\
          Request:\n{message}",
         workspace = workspace,
         mode_note = input.mode_note,
+        bulk_rule = bulk_rule,
         documents = documents,
         message = input.message
     )

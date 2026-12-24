@@ -175,6 +175,26 @@ pub fn apply(step: &mut PlanStep, workspace: &Path) -> bool {
     let Some(tool) = step.tool.clone() else {
         return true;
     };
+    if tool == "organize_files" {
+        if step.parameters.get("dry_run").and_then(Value::as_bool).unwrap_or(false) {
+            step.verification = Some("none".to_string());
+            return true;
+        }
+        // L1: read the record of what this call moved and check the disk agrees.
+        match crate::tools::organize::probe_manifest_moves(workspace) {
+            Ok(evidence) => {
+                step.verification = Some("l1".to_string());
+                step.evidence = Some(clip(&evidence, ACCEPTANCE_EVIDENCE_CHARS));
+                return true;
+            }
+            Err(reason) => {
+                step.verification = Some("l1".to_string());
+                step.evidence = Some(clip(&reason, ACCEPTANCE_EVIDENCE_CHARS));
+                step.error = Some(reason);
+                return false;
+            }
+        }
+    }
     let Some(acceptance) = step.acceptance.clone().or_else(|| derive(&tool, &step.parameters)) else {
         step.verification = Some("none".to_string());
         return true;

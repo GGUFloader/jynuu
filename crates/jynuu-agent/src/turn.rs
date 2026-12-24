@@ -1618,6 +1618,7 @@ impl Agent {
             tokens,
             duration_ms: started.elapsed().as_millis() as u64,
             cancelled: false,
+            paused: stopped.is_some(),
             epoch_breaks: epoch.moves,
             rollbacks,
         })

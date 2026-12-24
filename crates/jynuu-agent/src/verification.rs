@@ -261,6 +261,22 @@ fn content(step: &PlanStep, workspace: &Path, action: Option<usize>, path: Optio
     let Some(tool) = step.tool.as_deref() else {
         return finding.said("the answer step writes its text in the reply, not in a file");
     };
+    if tool == "organize_files" {
+        if step.parameters.get("dry_run").and_then(Value::as_bool).unwrap_or(false) {
+            return finding.said("a dry-run preview changes nothing on disk to read back");
+        }
+        let reference = Some(crate::tools::organize::LAST_MANIFEST_REL.to_string());
+        return match crate::tools::organize::probe_manifest_moves(workspace) {
+            Ok(evidence) => finding
+                .with_status(Status::Passed)
+                .said(evidence.clone())
+                .saw("undo manifest", evidence, reference),
+            Err(reason) => finding
+                .with_status(Status::Failed)
+                .said(reason.clone())
+                .saw("undo manifest", reason, reference),
+        };
+    }
     let Some(raw) = path.clone() else {
         return match tool {
             "shell" => finding.said("a command writes what it likes; nothing here says what to expect"),

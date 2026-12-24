@@ -1,8 +1,8 @@
 # AGENTS.md
 
 Jynuu is a local-first desktop agent that runs one model at a time from a
-catalogue: Qwen4 35B A3B — the only shipped model. The whole app: an axum
-backend, a Leptos UI, a Tauri shell and the agent: one implementation, in Rust.
+catalogue: Qwen4 35B A3B — the only shipped model. The app — axum backend,
+Leptos UI, Tauri shell and the agent — is one implementation, in Rust.
 
 ## Startup Workflow
 
@@ -12,54 +12,54 @@ Read in this order and stop as soon as the task is answerable:
 2. `progress.md` — what the last session actually ran, and what it left open.
 3. `feature_list.json` — the one `in-progress` entry. That is the work.
 4. `docs/README.md` — only when the task is about how a subsystem works; it
-   indexes the architecture, agent, UI, protocol and development documents.
+   indexes the architecture, agent, UI, protocol and dev documents.
 
 Before writing code: the file you are about to change and the test that states
 its rule. A 200-line window beats a whole-file read; read whole only to edit.
 
 ## Context budget
 
-The model has a 32k context; same discipline applies to reading the
-repository.
+The model has a 32k context; same discipline applies here.
 
 | Block | Cap | Enforced by |
 |---|---|---|
 | This file | < 20,000 chars | `wc -c AGENTS.md` |
 | State files | `progress.md` < 8,000 chars; `feature_list.json` one evidence line per feature | `wc -c progress.md` |
 | Conversation replayed/fetched | 24,000 chars, then 4x in bytes | `HISTORY_BUDGET_CHARS`, `SessionStore::list_history` |
-| Stored result / thinking | 8,000 / 12,000 chars | `STEP_RESULT_STORE_CHARS`, `THINKING_STORE_CHARS` |
-| Command output | 2,000 lines / 50 KiB head+tail; 64,000 observation; full in `.jynuu/shell-output` (20 files, 64 MiB); 120 s / 600 s max, then background; `wait` 270 s | `shell::MAX_*`, `SHELL_OBSERVATION_CHARS`, `background.rs` |
-| Evidence page | 1,500-token target / 3,000 max; 240 index; 2.5k/1.5k/400-char blocks, pointer per file | `EVIDENCE_PAGE_*`, `EVIDENCE_INDEX_TOKENS`, `context::pack` |
+| Stored result / thinking | 8,000/12,000 chars | `STEP_RESULT_STORE_CHARS`, `THINKING_STORE_CHARS` |
+| Command output | 2,000 lines/50 KiB head+tail; 64k observation; `.jynuu/shell-output` (20 × 64 MiB); 120/600 s max then background; `wait` 270 s; 50 jobs kept | `shell::MAX_*`, `SHELL_OBSERVATION_CHARS`, `BACKGROUND_JOBS_KEEP`, `background.rs` |
+| Evidence page | 1,500-token target/3,000 max; 240 index; 2.5k/1.5k/400-char blocks, pointer per file | `EVIDENCE_PAGE_*`, `EVIDENCE_INDEX_TOKENS`, `context::pack` |
 | Clipped artifacts | 256 KiB/result, 4 MiB/run, 64 MiB global, 16 KiB slice; handles stale on revision change | `ARTIFACT_*`, `context::artifact` |
 | Session checkpoint | 600 tokens, 64 entries, 200-char line; coverage cursor; revision-checked commit | `CHECKPOINT_*`, `context::checkpoint` |
 | Drafted file body | 12,000 tokens + thinking, 6 a turn | `MAX_TOKENS_DRAFT`, `MAX_DRAFTS_PER_TURN` |
 | Draft file shown | 12,000 chars | `DRAFT_CONTEXT_CHARS` |
-| Hidden output progress | 300 ms throttle / 1,200-char tail | `OUTPUT_PROGRESS_INTERVAL_MS`, `OUTPUT_PROGRESS_TAIL_CHARS`, `transport::output` |
+| Hidden output progress | 300 ms throttle, 1,200-char tail | `OUTPUT_PROGRESS_INTERVAL_MS`, `OUTPUT_PROGRESS_TAIL_CHARS`, `transport::output` |
 | Plan workspace listing | 1,200 chars | `WORKSPACE_NOTE_CHARS` |
-| `read` | 2,000 lines / 50 KiB per page; 64,000 observation; folded page restored verbatim; working set window-scaled, 96,000 cap | `read::MAX_READ_LINES`, `read::MAX_READ_BYTES`, `READ_OBSERVATION_CHARS`, `CONTEXT_FILE_CONTEXT_CHARS`, `CONTEXT_FILE_EXCERPT_MIN_CHARS`, `MAX_EXTRACT_CHARS` |
+| `read` | 2,000 lines/50 KiB per page; 64k observation; folded page restored verbatim; working set window-scaled, 96k cap | `read::MAX_READ_LINES`, `read::MAX_READ_BYTES`, `READ_OBSERVATION_CHARS`, `CONTEXT_FILE_CONTEXT_CHARS`, `CONTEXT_FILE_EXCERPT_MIN_CHARS`, `MAX_EXTRACT_CHARS` |
 | Acceptance probe on a step | 240 chars | `ACCEPTANCE_EVIDENCE_CHARS`, `acceptance::apply` |
 | Fan-out items per turn | 256 | `FANOUT_MAX_ITEMS`, `Fanout::split` |
+| Bulk organize: files/stem/preview rows/excerpt tokens/batch/tokens/parallel | 5,000/100/40/100/40/24/1 | `ORGANIZE_MAX_FILES`, `ORGANIZE_MAX_STEM_CHARS`, `ORGANIZE_PREVIEW_ROWS`, `ORGANIZE_NAME_*`, `tools::organize` |
 | Tasks per request / task plans | 8 / 2 | `MAX_TASKS`, `planner::task_goals`; `BRANCH_DRAFTS`, `agent::draft_branch` |
 | Steps one task may plan | its share of the turn | `branch::share` |
-| Calls per turn / wall clock | unlimited; env or `run.call_ceiling` sets a cap | `MAX_MODEL_CALLS_PER_TURN`, `TURN_WALL_CLOCK_SECS`, `meter::Meter` |
-| Events log rotate / runs kept | 1 MiB / 20 | `EVENTS_MAX_BYTES`, `RUN_STATE_KEEP`, `run_state::prune` |
+| Calls per turn / wall clock | unlimited; env/`run.call_ceiling` caps | `MAX_MODEL_CALLS_PER_TURN`, `TURN_WALL_CLOCK_SECS`, `meter::Meter` |
+| Events log rotate / runs kept | 1 MiB/20 | `EVENTS_MAX_BYTES`, `RUN_STATE_KEEP`, `run_state::prune` |
 | Job attempts | 3 | `RETRIES_PER_JOB`, the ladder in `agent::run` |
 | Size-refusal retries | 2 | `MAX_SIZE_REFUSAL_RETRIES`, `agent::draft_plan` |
-| Identical failures / repeated successes: speak / refuse | 2 / 3 | `LOOP_ADVISE_AT`, `LOOP_REFUSE_AT`, `REPEAT_ADVISE_AT`, `REPEAT_REFUSE_AT`, `loopguard::{before_call,repeat_verdict}` |
+| Identical failures/repeated successes: speak/refuse | 2/3 | `LOOP_ADVISE_AT`, `LOOP_REFUSE_AT`, `REPEAT_ADVISE_AT`, `REPEAT_REFUSE_AT`, `loopguard::{before_call,repeat_verdict}` |
 | Look-only streak | 5; read-only shell lines count | `LOOK_ONLY_STREAK`, `loopguard::is_look`, `shell::reads_only` |
 | Stalled rounds / progress review | 2; review 300 tokens, 12 rows | `STALL_ROUNDS`, `PROGRESS_REVIEW_TOKENS`, `REVIEW_ROWS`, `loopguard::after_review`, `progress::review` |
 | Truncated action reply | 2 continuations, then stop | `TRUNCATION_CONTINUATIONS`, `turn::ask_action` |
 | Plan batch growth | 3x preset step budget | `REPLAN_MAX_GROWTH`, `replan::check_batch` |
 | Regressions before rollback | 3 | `ROLLBACK_AFTER_REGRESSIONS`, `rollback::after_job` |
 | Re-probes / backups per job | 4 | `REGRESSION_REPROBE_CAP`, `rollback` |
-| Masking epoch: steps / early-end share | 10 / 60% | `MASK_WINDOW_TURNS`, `MASK_EPOCH_TOKEN_FRACTION`, `context::Epoch` |
+| Masking epoch: steps / early-end share | 10/60% | `MASK_WINDOW_TURNS`, `MASK_EPOCH_TOKEN_FRACTION`, `context::Epoch` |
 | Recitation at call end | 400 chars | `RECITATION_CHARS`, `context::recitation` |
-| Task jobs / workers / segment clock | 500 / 4 / 1 h | `TASK_MAX_JOBS`, `TASK_WORKERS`, `TASK_SEGMENT_WALL_CLOCK_SECS` |
-| Job result / evidence inline | 4,000 / 400 chars | `TASK_RESULT_INLINE_CHARS`, `TASK_EVIDENCE_CHARS` |
-| Checkpoints/tasks/events/cancel | 8 / 40 / 1 MiB / 2 s | `TASK_CHECKPOINTS_KEEP`, `TASK_STORE_KEEP`, `TASK_EVENTS_MAX_BYTES`, `TASK_CANCEL_GRACE_MS` |
-| Workspace memory | 4k files / 2 MiB / 30k chunks / 400 knowledge / 800-char / 96 sync / 64 rehash / 8 hits / 2.4k evidence | `MEMORY_*`, `workspace_memory/` |
+| Task jobs / workers / segment clock | 500/4/1 h | `TASK_MAX_JOBS`, `TASK_WORKERS`, `TASK_SEGMENT_WALL_CLOCK_SECS` |
+| Job result / evidence inline | 4,000/400 chars | `TASK_RESULT_INLINE_CHARS`, `TASK_EVIDENCE_CHARS` |
+| Checkpoints/tasks/events/cancel | 8/40/1 MiB/2 s | `TASK_CHECKPOINTS_KEEP`, `TASK_STORE_KEEP`, `TASK_EVENTS_MAX_BYTES`, `TASK_CANCEL_GRACE_MS` |
+| Workspace memory | 4k files/2 MiB/30k chunks/400 knowledge/800-char/96 sync/64 rehash/8 hits/2.4k evidence | `MEMORY_*`, `workspace_memory/` |
 | Context pressure | margin ceil(W/16) in 512..2048; target 65%, trigger 85%, recent min(3072,I/6), stub 240, pinned <= history/3 | `CONTEXT_*`, `HISTORY_PINNED_SHARE`, `context::{budget,compress}` |
-| Summary compaction (OpenCode 2.6.4) | ceiling W - max(15%, 16k); keep min(15k, 40% ceiling); clip 2,000; tool output 1,250; retry 0.85/0.7/0.5/0.35 | `context::compaction` |
+| Summary compaction | ceiling W-max(15%,16k); keep min(15k,40% W); clip 2,000; tool output 1,250; retry 0.85/0.7/0.5/0.35 | `context::compaction` |
 | Context recovery | one retry <=75% previous, no streamed output, answer reserved | `meter::retry_allowed`, `AdmittingEngine::with_retry` |
 | Context controls | usage/headroom; compact/pin/unpin/forget; notes off (512/6x400) | `ContextPolicy`, `context_control`, `checkpoint` |
 
@@ -96,18 +96,18 @@ repository.
 | Path | What lives there |
 |---|---|
 | `crates/jynuu-protocol` | the wire contract: `ServerEvent`, `ClientEvent`, `Plan`, `ToolInfo` — one enum, both sides |
-| `crates/jynuu-core` | config, the model catalogue (`catalog.rs`: families, shards, download URLs), presets, mode resolution, token cleaner, GPU probe |
+| `crates/jynuu-core` | config, model catalogue (`catalog.rs`), presets, mode resolution, token cleaner, GPU probe |
 | `crates/jynuu-llm` | `InferenceEngine`, the `llama-server` child, mock engine, `ModelManager` |
 | `crates/jynuu-store` | SQLite sessions, messages, plans, activity |
 | `crates/jynuu-agent` | planner → (agent ⇄ tools) → answer, registry, transport, tools, durable tasks (`task/`), workspace memory |
 | `crates/jynuu-office` | `.pptx` / `.docx` / `.xlsx` / PDF writers and the package validator |
 | `crates/jynuu-api` | axum routes, `/ws`, static UI, SPA fallback |
-| `docs/` | the documentation set (`README.md` is the index) and its screenshot |
+| `docs/` | the documentation set (`README.md` indexes it) and its screenshot |
 | `ui/` | Leptos CSR app, its own workspace, built by `trunk` |
 | `src-tauri/` | desktop shell that starts the server and points a window at it |
 | `scripts/` | `fetch-llama-server`, `fetch-model`, `dev`, `setup`, `render-check` (`.ps1` / `.sh`) |
 | `assets/brand/` | the Jynuu logo (`jynuu-logo.png`), square icon (`jynuu-icon.png`) and `.ico` |
-| `ui/assets/` | web-sized brand files copied into `ui/dist` by trunk: `jynuu-icon.png`, `jynuu-logo.png`, `jynuu-mark.png` (rail brand head), `jynuu-hero.png` (empty-state art, the full transparent logo), `waves.svg` / `waves-rail.svg` (workspace and rail background ribbons) |
+| `ui/assets/` | brand images copied into `ui/dist` by trunk: `jynuu-icon.png`, `jynuu-logo.png`, `jynuu-mark.png`, `jynuu-hero.png`, `waves.svg` / `waves-rail.svg` |
 
 The product is **Jynuu**: `APP_NAME` in `crates/jynuu-core/src/config.rs`, the
 Tauri `productName`/`identifier` (`com.jynuu.desktop`), and the UI title. Every
@@ -241,9 +241,9 @@ run everything with `JYNUU_MOCK_MODEL=1`. The server runs on `127.0.0.1:8731`
 (`JYNUU_PORT`), the workspace defaults to `./agent_workspace`
 (`JYNUU_WORKSPACE`), and models are looked for in `./models`.
 
-A benchmark number is worth what produced it, so `eval` refuses a stale binary
-(`--allow-stale`) or an impossible checker (`--allow-impossible`). The result carries commit, dirty files, model and
-build time; a failing task dumps its steps whole. `task-bench` compares
+A benchmark number is worth what produced it: `eval` refuses a stale binary
+(`--allow-stale`) or an impossible checker (`--allow-impossible`), and the
+result carries commit, dirty files, model and build time. `task-bench` compares
 `workers: 1` against `4` over real tools, after warm-up and by median, and
 reports no speed-up where work is sequential.
 
@@ -267,8 +267,7 @@ A change is done only when all four hold; evidence goes in `progress.md`:
   with a `dependencies` edge, not part of this change.
 - Scope is the entry's description and its done criteria, not the surrounding
   code: no renames, refactors, dependency bumps or "while I am here" polish.
-- A defect found outside the feature is reported with `path:line` and left for
-  its own turn.
+- A defect outside the feature is reported with `path:line`, not fixed here.
 
 ## End of Session
 

@@ -108,6 +108,7 @@ On Windows that is `%APPDATA%/jynuu`; on Linux `~/.local/share/jynuu`; on macOS
 | `sessions.db` | `jynuu-store` | Conversations: sessions, messages, the plan as it ended, activity rows |
 | `last_model.txt` | `config.rs` | The last model the user loaded; a missing file reads as "no choice" |
 | `workspace.txt`, `recent_workspaces.txt` | `config.rs` | The remembered workspace and up to 8 recent folders |
+| `background/jobs.json` | `background.rs` | Background command records: command, status, exit code, output path, delivery flags; replaced atomically via `jobs.json.tmp` + rename; 50 settled records kept |
 | `runs/<run_id>/state.json` | `run_state.rs` | A turn's resume point: message, goal, steps, stop reason; replaced atomically via `state.json.tmp` + rename |
 | `runs/<run_id>/events.jsonl` | `run_state.rs` | Append-only job log, rotated to `events.1.jsonl` at 1 MiB; 20 finished runs kept, unfinished runs never pruned |
 | `tasks/<id>/task.json` | `task/store.rs` | A durable task: requirements, budget, jobs, status; atomic replace |

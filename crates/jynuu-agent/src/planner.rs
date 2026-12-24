@@ -3235,22 +3235,22 @@ mod tests {
     }
 
     /// The system prompt names the shell `shell` lands in, so the model
-    /// stops writing `python3` and `rm -f` into cmd.exe - and stays silent
-    /// about the shell when the turn offers none.
+    /// stops writing `python3` and `rm -f` into the wrong shell - and stays
+    /// silent about the shell when the turn offers none.
     #[test]
     fn the_plan_prompt_names_the_shell_only_when_shell_is_offered() {
         let preset = presets::get("full_stack").expect("a preset");
         let with_shell = vec!["shell".to_string()];
         let without_shell = vec!["read".to_string()];
         let system = plan_system(&preset, &with_shell, "test the app", TurnClass::Complex);
-        if cfg!(windows) {
-            assert!(system.contains("cmd.exe"), "the system prompt must name cmd.exe: {system}");
-            assert!(system.contains("`python` (not `python3`)"));
+        let expected = if cfg!(windows) {
+            if jynuu_core::prompt::shell_note().contains("PowerShell") { "Windows PowerShell" } else { "Command Prompt" }
         } else {
-            assert!(system.contains("/bin/sh"));
-        }
+            "/bin/sh"
+        };
+        assert!(system.contains(expected), "the system prompt must name {expected}: {system}");
         let quiet = plan_system(&preset, &without_shell, "test the app", TurnClass::Complex);
-        assert!(!quiet.contains("cmd.exe"), "{quiet}");
+        assert!(!quiet.contains("Commands run in"), "{quiet}");
         assert!(!quiet.contains("/bin/sh"), "{quiet}");
     }
 

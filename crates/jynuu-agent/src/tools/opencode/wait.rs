@@ -225,7 +225,7 @@ fn running_for(background: &BackgroundCommands, scope: Option<&str>) -> Vec<Runn
         .map(|job| RunningJob {
             id: job.id,
             command: job.command,
-            elapsed_ms: job.started_at.elapsed().as_millis() as u64,
+            elapsed_ms: job.started_at.elapsed().unwrap_or_default().as_millis() as u64,
         })
         .collect()
 }

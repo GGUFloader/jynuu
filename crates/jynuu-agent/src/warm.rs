@@ -146,7 +146,11 @@ mod tests {
     /// they still do.
     #[test]
     fn the_warm_prefix_is_the_one_a_turn_opens_with() {
-        let workspace = std::env::temp_dir();
+        // A dedicated empty workspace: using the shared temp dir made the
+        // preset depend on whatever other tests or programs had left there.
+        let workspace = std::env::temp_dir().join(format!("jynuu-warm-prefix-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&workspace);
+        std::fs::create_dir_all(&workspace).unwrap();
         let registry = registry();
         let prefix = prefix_for(&registry, &workspace);
 
@@ -168,6 +172,7 @@ mod tests {
             planner::preamble(&preset, &catalog, None, &allowed, &profile),
             "the warm reads the same string a turn reads"
         );
+        let _ = std::fs::remove_dir_all(&workspace);
     }
 
     /// A workspace that holds source code resolves to `code`, so a warm must

@@ -13,6 +13,7 @@ pub fn edit_preview(file: &str, before: &str, after: &str, status: &str) -> Diff
         diff: diff.patch,
         added: diff.additions,
         removed: diff.deletions,
+        rows: Vec::new(),
     }
 }
 

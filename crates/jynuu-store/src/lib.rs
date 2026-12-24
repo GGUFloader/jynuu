@@ -168,6 +168,17 @@ impl SessionStore {
                 "#,
             )?;
         }
+        // Additive, versioned migration: a reply that paused at a limit keeps
+        // that status on disk, so a reloaded transcript draws the same
+        // "paused" tag it drew live. Existing rows are ordinary finished turns.
+        if version < 4 {
+            connection.execute_batch(
+                r#"
+                ALTER TABLE messages ADD COLUMN paused INTEGER NOT NULL DEFAULT 0;
+                PRAGMA user_version = 4;
+                "#,
+            )?;
+        }
         Ok(Self { connection: Mutex::new(connection) })
     }
 
@@ -313,15 +324,31 @@ impl SessionStore {
             content: content.to_string(),
             plan: plan.cloned(),
             plan_goal: plan_goal.map(str::to_string),
+            paused: false,
             steps: steps.clone(),
             created_at,
         })
     }
 
+    /// Record that an appended reply is a run that paused at a limit.
+    ///
+    /// Separate from `append_message` because only a turn that stopped knows
+    /// it when the reply is written; every other writer (a user message, the
+    /// HTTP append route) writes an ordinary message. An unknown id is not an
+    /// error: the transcript is already written, and the tag is a label.
+    pub fn mark_paused(&self, id: &str) -> Result<()> {
+        self.lock().execute(
+            "UPDATE messages SET paused = 1 WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(())
+    }
+
     pub fn list_messages(&self, session_id: &str) -> Result<Vec<StoredMessage>> {
         let connection = self.lock();
         let mut statement = connection.prepare(
-            "SELECT id, session_id, role, content, plan_json, plan_goal, steps_json, created_at
+            "SELECT id, session_id, role, content, plan_json, plan_goal, steps_json,
+                    created_at, paused
              FROM messages WHERE session_id = ?1 ORDER BY created_at ASC, rowid ASC",
         )?;
         let rows = statement.query_map(params![session_id], |row| {
@@ -336,6 +363,7 @@ impl SessionStore {
                     .as_deref()
                     .and_then(|text| serde_json::from_str(text).ok()),
                 plan_goal: row.get(5)?,
+                paused: row.get::<_, i64>(8)? != 0,
                 steps: steps_json
                     .as_deref()
                     .and_then(|text| serde_json::from_str(text).ok())
@@ -961,12 +989,42 @@ mod tests {
         }
         let store = SessionStore::open(&path).unwrap();
         assert!(store.load_checkpoint("ses_old").unwrap().is_none());
-        assert_eq!(store.list_messages("ses_old").unwrap().len(), 1);
+        let kept = store.list_messages("ses_old").unwrap();
+        assert_eq!(kept.len(), 1);
+        assert!(!kept[0].paused, "an old row migrates as an ordinary reply");
         let page = store.recent_exchanges("ses_old", None, 1_000).unwrap();
         assert_eq!(page.messages.len(), 1);
         assert_eq!(page.messages[0].content, "keep this");
         assert!(page.covered_through.is_empty());
         let _ = std::fs::remove_file(&path);
+    }
+
+    /// A reply that paused at a limit keeps that status across a reload, and
+    /// an ordinary reply stays ordinary.
+    #[test]
+    fn a_paused_reply_is_remembered_after_a_reload() {
+        let store = SessionStore::in_memory().unwrap();
+        let session = store.create_session("C:/work", "general").unwrap();
+        let paused = store
+            .append_message(
+                &session.id,
+                "assistant",
+                "Stopped after 4 of 4 model calls",
+                None,
+                None,
+                &serde_json::json!([]),
+            )
+            .unwrap();
+        assert!(!paused.paused, "a fresh reply is not paused until the turn says so");
+        store.mark_paused(&paused.id).unwrap();
+        let done = store
+            .append_message(&session.id, "assistant", "done", None, None, &serde_json::json!([]))
+            .unwrap();
+        let messages = store.list_messages(&session.id).unwrap();
+        let flags: Vec<bool> = messages.iter().map(|message| message.paused).collect();
+        assert_eq!(flags, vec![true, false], "only the paused reply carries the tag");
+        assert_eq!(messages[0].id, paused.id);
+        assert_eq!(messages[1].id, done.id);
     }
 
     /// Commits compare revisions; stale and corrupt replacements leave the

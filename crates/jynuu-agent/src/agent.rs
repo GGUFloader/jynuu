@@ -91,6 +91,9 @@ pub struct RunResult {
     pub tokens: usize,
     pub duration_ms: u64,
     pub cancelled: bool,
+    /// The turn paused at a limit before it finished: not a failure and not a
+    /// cancellation. The work stands and the run can be resumed.
+    pub paused: bool,
     /// How many times the masking window moved. Each move rewrites the head of
     /// the evidence, so this is one cache break in the engine's prefix cache -
     /// the number `bench` reports, counted by the epoch that caused it rather
@@ -184,6 +187,7 @@ impl Agent {
                         tokens: 0,
                         duration_ms: 0,
                         cancelled: false,
+                        paused: true,
                         epoch_breaks: 0,
                         rollbacks: 0,
                     });
@@ -374,6 +378,7 @@ impl Agent {
                 tokens,
                 duration_ms: started.elapsed().as_millis() as u64,
                 cancelled: false,
+                paused: false,
                 // No plan, no step, so nothing to mask and nothing to undo.
                 epoch_breaks: 0,
                 rollbacks: 0,
@@ -1704,6 +1709,7 @@ impl Agent {
             tokens,
             duration_ms: started.elapsed().as_millis() as u64,
             cancelled: false,
+            paused: was_stopped,
             epoch_breaks: epoch.moves,
             rollbacks,
         })
@@ -3067,20 +3073,28 @@ pub(crate) fn local_note(step: &PlanStep, summary: &str) -> Option<String> {
     /// verb plus a filename, with no completed step that could have produced it.
     pub(crate) fn guard_undone_write(&self, plan: &Plan, text: String) -> String {
         let wrote = plan.steps.iter().any(|step| {
-            matches!(
-                step.tool.as_deref(),
-                Some("write")
-                    | Some("edit")
-                    | Some("patch")
-                    | Some("move_file")
-                    | Some("create_presentation")
-                    | Some("create_document")
-                    | Some("create_spreadsheet")
-                    | Some("revise_document")
-                    | Some("edit_workbook")
-                    | Some("shell")
-                    | Some("run_python")
-            ) && step.status == StepStatus::Done
+            let organize_wrote = step.tool.as_deref() == Some("organize_files")
+                && step.status == StepStatus::Done
+                && !step
+                    .parameters
+                    .get("dry_run")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+            organize_wrote
+                || matches!(
+                    step.tool.as_deref(),
+                    Some("write")
+                        | Some("edit")
+                        | Some("patch")
+                        | Some("move_file")
+                        | Some("create_presentation")
+                        | Some("create_document")
+                        | Some("create_spreadsheet")
+                        | Some("revise_document")
+                        | Some("edit_workbook")
+                        | Some("shell")
+                        | Some("run_python")
+                ) && step.status == StepStatus::Done
         });
         if wrote {
             return text;
@@ -3116,6 +3130,7 @@ pub(crate) fn local_note(step: &PlanStep, summary: &str) -> Option<String> {
             tokens,
             duration_ms: started.elapsed().as_millis() as u64,
             cancelled: true,
+            paused: false,
             epoch_breaks,
             rollbacks,
         }
@@ -3991,6 +4006,24 @@ mod tests {
         let text = "I created tools_summary.md with the list.\n\nThe file says hello.".to_string();
         let guarded = agent.guard_undone_write(&plan, text);
         assert!(guarded.contains("The file says hello."));
+    }
+
+    #[test]
+    fn an_organize_run_counts_as_writing_copies() {
+        let agent = Agent {
+            engine: Arc::new(jynuu_llm::MockEngine::new()),
+            registry: Arc::new(ToolRegistry::new(std::env::temp_dir())),
+            transport: Arc::new(Transport::new(crate::transport::CollectingSink::new())),
+            gate: Arc::new(crate::registry::DenyAll),
+            cancel: CancellationToken::new(),
+        };
+        let plan = plan_with(vec![("organize_files", StepStatus::Done, Some("Organized 3 file(s)"))]);
+        let text = "I copied the files into organized/ and saved .jynuu/organize/manifest.json.".to_string();
+        assert_eq!(agent.guard_undone_write(&plan, text.clone()), text);
+        let mut dry = plan_with(vec![("organize_files", StepStatus::Done, Some("Preview only"))]);
+        dry.steps[0].parameters = json!({"path": ".", "dry_run": true});
+        let dry_text = "I created organized/Quarterly Budget Review.md.".to_string();
+        assert!(agent.guard_undone_write(&dry, dry_text).starts_with("I did not create or change"));
     }
 
     #[test]

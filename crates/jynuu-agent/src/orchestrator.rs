@@ -312,6 +312,13 @@ pub fn describe_call(tool: &str, args: &Value) -> String {
             args.get("source").and_then(Value::as_str).unwrap_or("a file"),
             args.get("destination").and_then(Value::as_str).unwrap_or("")
         ),
+        "organize_files" => {
+            if args.get("undo").and_then(Value::as_bool).unwrap_or(false) {
+                "Undo the last file organization".to_string()
+            } else {
+                format!("Organize files in {}", path.unwrap_or("the workspace"))
+            }
+        }
         "shell" => format!(
             "Run command: {}",
             jynuu_core::json::clip(

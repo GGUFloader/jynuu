@@ -1405,6 +1405,9 @@ input, textarea {
 }
 .tag.replan { background: var(--warn-wash); color: var(--warn); }
 .tag.replaced { background: var(--danger-wash); color: var(--danger); }
+/* A turn that stopped at a limit before it finished: not a failure, and the
+   resume bar above the composer offers the way on. */
+.tag.paused { background: var(--warn-wash); color: var(--warn); }
 /* A task is a branch node: it owns steps rather than being one, and it is
    never "run", so it reads as a heading in the step list. */
 .tag.task { background: var(--info-wash); color: var(--info); }
@@ -2342,6 +2345,48 @@ input, textarea {
 .diff .add { color: var(--diff-add); }
 .diff .del { color: var(--danger-ink); }
 .diff .hunk { color: var(--info); }
+
+/* Editable bulk-plan table on the approval card. */
+.modal.plan-modal { width: min(860px, 100%); }
+.diff.plan-head { max-height: 96px; white-space: pre-wrap; }
+.plan-table-wrap {
+  max-height: 46vh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-sunken);
+}
+.plan-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.plan-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  text-align: left;
+  font-weight: 600;
+  font-size: 11.2px;
+  color: var(--text-dim);
+  background: var(--bg-raised);
+  border-bottom: 1px solid var(--line);
+  padding: 6px 8px;
+}
+.plan-table td { padding: 4px 8px; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.plan-table tr:last-child td { border-bottom: none; }
+.plan-table .plan-from { max-width: 240px; overflow-wrap: anywhere; color: var(--text-dim); }
+.plan-table .plan-folder { white-space: nowrap; color: var(--info); }
+.plan-table .plan-action { white-space: nowrap; color: var(--text-dim); font-size: 11.4px; }
+.plan-table .plan-remove { text-align: center; }
+.plan-table .plan-name {
+  width: 100%;
+  min-width: 160px;
+  height: 26px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-code);
+  color: var(--text);
+  font-size: 12px;
+}
+.plan-table .plan-name:focus { outline: none; border-color: var(--accent); }
 
 .field { display: flex; flex-direction: column; gap: 5px; }
 .field label { font-size: 11.6px; color: var(--text-dim); }

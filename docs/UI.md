@@ -169,6 +169,16 @@ get the same headings, lists, tables, blockquotes, inline-code chips and
 executed. A collapsed thought shows only the title, level chip, token count and
 clock; the body is built only when opened.
 
+### Paused turns
+
+A turn that stops at a limit (model calls, time or context) is not a failure
+and not finished. It ends `message_complete` with `paused: true`; the turn
+header then shows an amber `paused` tag beside "Assistant"
+(`chat.rs::turn_tag`), and the stored reply keeps the flag, so a reloaded
+conversation draws the same tag. When the server reports the run is resumable,
+the resume bar above the composer offers "Resume". A turn the reader stopped
+keeps its red `stopped` tag.
+
 ### One gotcha worth knowing
 
 **Do not put `backdrop-filter` on `.composer`.** A filtered element becomes the

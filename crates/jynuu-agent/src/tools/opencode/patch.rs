@@ -515,6 +515,7 @@ fn combined_preview(files: &[FileDiff]) -> DiffPreview {
         diff: files.iter().map(|file| format!("{}\n", file.patch)).collect(),
         added: files.iter().map(|file| file.additions).sum(),
         removed: files.iter().map(|file| file.deletions).sum(),
+        rows: Vec::new(),
     }
 }
 

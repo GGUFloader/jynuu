@@ -275,6 +275,7 @@ impl Tool for EditFiles {
             diff: diffs.join("\n"),
             added,
             removed,
+            rows: Vec::new(),
         })
     }
 

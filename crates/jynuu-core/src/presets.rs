@@ -447,6 +447,7 @@ pub const TOOL_DESCRIPTIONS: &[(&str, &str)] = &[
     ("patch", "Apply a structured patch that adds, updates, moves or deletes files."),
     ("append_line", "Append a line to the end of a file unless it is already the last line."),
     ("move_file", "Move or rename a file."),
+    ("organize_files", "Organize copies of a messy folder into folders with clear content-based names in one call, with undo."),
     ("shell", "Run a shell command in the workspace, in a workdir, optionally in the background."),
     ("run_tests", "Run the project's tests with the detected runner (Cargo, unittest/pytest, npm, go)."),
     ("git", "Run a git command in the workspace."),

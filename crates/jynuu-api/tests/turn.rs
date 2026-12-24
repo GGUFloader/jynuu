@@ -743,6 +743,7 @@ impl InferenceEngine for ScriptedEngine {
 
 struct TurnRecord {
     content: String,
+    paused: bool,
     notices: Vec<String>,
     tool_calls: Vec<String>,
 }
@@ -780,6 +781,7 @@ async fn start_agent(
 async fn finish_turn(socket: &mut Socket) -> TurnRecord {
     let mut record = TurnRecord {
         content: String::new(),
+        paused: false,
         notices: Vec::new(),
         tool_calls: Vec::new(),
     };
@@ -790,8 +792,9 @@ async fn finish_turn(socket: &mut Socket) -> TurnRecord {
         match next_event(socket).await {
             ServerEvent::ProgressNotice { content, .. } => record.notices.push(content),
             ServerEvent::ProgressToolCall { name, .. } => record.tool_calls.push(name),
-            ServerEvent::MessageComplete { content, .. } => {
+            ServerEvent::MessageComplete { content, paused, .. } => {
                 record.content = content;
+                record.paused = paused;
                 break;
             }
             _ => {}
@@ -1169,6 +1172,10 @@ async fn context_recovery_resume_after_stop_keeps_the_completed_write_count_at_o
         "the first turn stopped resumably: {}",
         first.content
     );
+    assert!(
+        first.paused,
+        "the window is told the run paused, not only the reply text"
+    );
     let runs = server._dir.path().join("data").join("runs");
     let run_id = std::fs::read_dir(&runs)
         .unwrap()
@@ -1188,11 +1195,31 @@ async fn context_recovery_resume_after_stop_keeps_the_completed_write_count_at_o
         &mut socket,
         &server,
         "Continue this run.",
-        Some(session),
+        Some(session.clone()),
         true,
     )
     .await;
     let second = finish_turn(&mut socket).await;
+    assert!(
+        !second.paused,
+        "the resumed turn finished, so it is not paused"
+    );
+    let stored = jynuu_store::SessionStore::open(
+        &server._dir.path().join("data").join("sessions.db"),
+    )
+    .unwrap()
+    .list_messages(&session)
+    .unwrap();
+    let flags: Vec<bool> = stored
+        .iter()
+        .filter(|message| message.role == "assistant")
+        .map(|message| message.paused)
+        .collect();
+    assert_eq!(
+        flags,
+        vec![false, true, false],
+        "the seeded reply and the finished resume are ordinary; only the paused turn carries the tag"
+    );
     assert_eq!(
         second
             .tool_calls
@@ -2092,4 +2119,13 @@ async fn a_background_command_that_settles_resumes_its_session() {
         background.next_undelivered().is_none(),
         "nothing is left to deliver a second time"
     );
+    let reopened = jynuu_agent::BackgroundCommands::open(&server._dir.path().join("data"));
+    let job = reopened
+        .list()
+        .into_iter()
+        .find(|job| job.id == "sh_test")
+        .expect("the job is on disk for the next start");
+    assert_eq!(job.status, jynuu_agent::BackgroundStatus::Completed);
+    assert!(job.delivered, "delivered once, and the flag is stored");
+    assert!(reopened.next_undelivered().is_none());
 }

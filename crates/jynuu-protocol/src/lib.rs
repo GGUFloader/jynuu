@@ -343,6 +343,31 @@ pub struct DiffPreview {
     pub diff: String,
     pub added: usize,
     pub removed: usize,
+    /// Structured rows when the preview is a table a person reviews and may
+    /// edit before approving (a bulk file organization). Empty for text diffs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rows: Vec<PreviewRow>,
+}
+
+/// One proposed file change in an editable preview: where the file is now and
+/// where it would go. `action` is "rename", "move" or "rename_move".
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PreviewRow {
+    pub from: String,
+    pub to: String,
+    #[serde(default)]
+    pub action: String,
+}
+
+/// What the user changed on the approval card for one row: a new file name
+/// (with or without the extension), or `skip: true` to drop the operation.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct RowEdit {
+    pub from: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub skip: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -460,6 +485,9 @@ pub struct StoredMessage {
     pub plan: Option<Plan>,
     #[serde(default)]
     pub plan_goal: Option<String>,
+    /// The reply is a turn that paused at a limit, not a finished one.
+    #[serde(default)]
+    pub paused: bool,
     #[serde(default)]
     pub steps: Value,
     pub created_at: String,
@@ -910,6 +938,10 @@ pub enum ServerEvent {
         duration_ms: u64,
         #[serde(default)]
         cancelled: bool,
+        /// The turn paused at a limit before it finished: not a failure and
+        /// not a cancellation. The work stands and the run can be resumed.
+        #[serde(default)]
+        paused: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         plan: Option<Plan>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1157,6 +1189,9 @@ pub enum ClientEvent {
     ApprovalResponse {
         id: String,
         allowed: bool,
+        /// Per-row edits from an editable preview: renames and skipped rows.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        edits: Vec<RowEdit>,
     },
     DocumentFocus {
         #[serde(default)]

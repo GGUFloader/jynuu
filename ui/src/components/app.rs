@@ -252,6 +252,7 @@ pub fn push_user_message(store: Store, text: &str) {
             plan_goal: None,
             stream: Vec::new(),
             cancelled: false,
+            paused: false,
             turn: 0,
         });
     });

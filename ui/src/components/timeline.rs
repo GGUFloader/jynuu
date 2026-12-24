@@ -71,6 +71,7 @@ pub(crate) fn tool_label(tool: &str) -> String {
         "find_file" => "Find file",
         "list_directory" => "List folder",
         "move_file" => "Move file",
+        "organize_files" => "Organize files",
         "delete_file" => "Delete file",
         "append_line" => "Append to file",
         "web_search" => "Web search",

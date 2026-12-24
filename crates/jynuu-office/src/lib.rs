@@ -23,6 +23,7 @@ pub mod docx_read;
 pub mod document;
 pub mod ooxml;
 pub mod pdf;
+pub mod peek;
 pub mod props;
 pub mod text;
 pub mod workbook;

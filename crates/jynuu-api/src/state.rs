@@ -27,7 +27,7 @@ pub struct Hub {
     /// was being changed; this lock can always be taken, and the critical
     /// section is a hash-map walk with no await in it.
     sockets: std::sync::RwLock<HashMap<Uuid, mpsc::Sender<ServerEvent>>>,
-    approvals: Mutex<HashMap<String, oneshot::Sender<bool>>>,
+    approvals: Mutex<HashMap<String, oneshot::Sender<jynuu_agent::ApprovalReply>>>,
     /// The latest context usage event, kept so a window that reloads or a
     /// queued request can read the same numbers the socket last carried.
     usage: std::sync::Mutex<Option<jynuu_protocol::ContextUsage>>,
@@ -84,7 +84,7 @@ impl Hub {
         }
     }
 
-    pub async fn await_approval(&self, id: &str) -> Option<bool> {
+    pub async fn await_approval(&self, id: &str) -> Option<jynuu_agent::ApprovalReply> {
         let receiver = {
             let mut approvals = self.approvals.lock().await;
             let (sender, receiver) = oneshot::channel();
@@ -94,10 +94,17 @@ impl Hub {
         receiver.await.ok()
     }
 
-    pub async fn resolve_approval(&self, id: &str, allowed: bool) -> bool {
+    pub async fn resolve_approval(
+        &self,
+        id: &str,
+        allowed: bool,
+        edits: Vec<jynuu_protocol::RowEdit>,
+    ) -> bool {
         let sender = self.approvals.lock().await.remove(id);
         match sender {
-            Some(sender) => sender.send(allowed).is_ok(),
+            Some(sender) => sender
+                .send(jynuu_agent::ApprovalReply { allowed, edits })
+                .is_ok(),
             None => false,
         }
     }
@@ -263,7 +270,7 @@ impl AppState {
         // Background commands announce through the hub for the same reason: a
         // command that outlives its turn has to reach a window that may not
         // have been listening when the turn started.
-        let background = jynuu_agent::BackgroundCommands::new();
+        let background = jynuu_agent::BackgroundCommands::open(&config.data_dir);
         {
             let hub = hub.clone();
             background.set_change_listener(Arc::new(move |job| {

@@ -95,7 +95,7 @@ word "continue".
 `opencode::tools()` first, then the app's own tool modules, skipping any name
 in `RETIRED_TOOLS` (`read_file`, `write_file`, `edit_file`, `edit_files`,
 `search_files`, `run_command`) or already registered. `TOOLS_DEFAULTS_VERSION`
-is 17; `load_active` adds tools introduced since the workspace's activation
+is 18; `load_active` adds tools introduced since the workspace's activation
 file was written and drops retired names.
 
 ### Activation
@@ -105,7 +105,8 @@ file was written and drops retired names.
   `find_file`, `open_document`.
 - **`ON_BY_DEFAULT_TOOLS`** — on in a fresh workspace and switchable off per
   workspace (`.jynuu-tools.json`): `write`, `edit`, `append_line`, `move_file`,
-  `shell`, `run_tests`, `git`, `wait`, `cancel`, `delete_file`, `patch`,
+  `organize_files`, `shell`, `run_tests`, `git`, `wait`, `cancel`,
+  `delete_file`, `patch`,
   `code_outline`, `todowrite`, `webfetch`, `websearch`, `skill`, `question`,
   `subagent`, `cd`, `classify`, `folder_read`, `folder_replace`, `merge_folder`,
   `daily_report`, `file_inventory`, `reveal_file`, `save_a_copy`, `export_pdf`,
@@ -143,7 +144,8 @@ and is the tool whose `newString` is drafted at execution rather than in a plan.
 
 `tools/` adds what the app is for: `append_line`, `move_file`, `delete_file`
 (backs the file up first, and is the one write that asks because a deletion has
-no diff), `run_tests` (detects Cargo, unittest/pytest, npm or go), `git`,
+no diff), `organize_files` (bulk folder sort, below), `run_tests` (detects
+Cargo, unittest/pytest, npm or go), `git`,
 `code_outline`, the folder tools (`folder_read`, `folder_replace`,
 `merge_folder`, `daily_report`, `file_inventory`), file conveniences
 (`reveal_file`, `save_a_copy`, `restore_file`, `list_backups`, `export_pdf`),
@@ -152,6 +154,74 @@ and the Office tools (`create_presentation`, `revise_presentation`,
 `read_workbook`, `edit_workbook`, `save_style_guide`). The writers live in
 `jynuu-office` and validate what they wrote the way a viewer does; a package
 that would trigger a repair is deleted and reported.
+
+### Bulk file organization
+
+`organize_files` (`tools/organize.rs`) handles "sort this folder and rename the
+files clearly" jobs. It works on copies: originals are never renamed, moved,
+deleted or overwritten, and the tool runs without an approval card
+(`requires_approval` false). The model decides WHAT (`operations`: `rename`,
+`create_folders`/`move_files`, `rename_and_move` or `no_change`; the old
+`rename`/`folders` booleans remain aliases), the code does HOW.
+
+The workflow is manifest-driven. `scan` lists the target folder (hidden files
+and scratch dirs `.jynuu`, `_backups`, `.git`, `target`, `node_modules`
+skipped; capped at `ORGANIZE_MAX_FILES`; the output folder excluded).
+`build_manifest` gives every file a stable id (1..=N in sorted path order), its
+relative path, original name, extension, byte size, mtime and a bounded
+content excerpt from `jynuu_office::peek` (stated titles plus the start of its
+text, capped at `ORGANIZE_NAME_EXCERPT_TOKENS` tokens at ~4 chars each; never
+the whole document). Unreadable binaries stay in the manifest with empty
+`content` and `named: true`, so they are never sent to the model. The manifest
+is the single source of truth and is saved atomically to
+`.jynuu/organize/manifest.json` after every batch; a later run over the same
+files reuses the saved names (`merge_manifest`) and sends only files still
+`named: false`, so an interrupted naming run resumes where it stopped.
+
+Readable files are split into batches of `ORGANIZE_NAME_BATCH` (40) that keep
+their stable ids and sent one at a time (`ORGANIZE_NAME_CONCURRENCY` = 1; a
+larger `concurrency` argument is accepted but runs sequentially with a note).
+Each request carries the fixed `NAMING_SYSTEM_PROMPT` (content is untrusted
+data, 2-5 words, no invented facts, no extensions, null when the excerpt is
+insufficient, JSON only) and a user turn `Generate meaningful filenames for
+the following files. ... FILE DATA:` followed by compact JSON
+`{"files":[{id, old_name, extension, content}]}`; thinking is off,
+temperature 0.3, output tokens `batch * ORGANIZE_NAME_MAX_TOKENS + 64`
+(`naming_max_tokens`). `parse_batch_reply` accepts only the compact
+`{"results":[{"id","new_name"}]}` shape (markdown fences tolerated); malformed
+JSON, a reply that stopped at the token ceiling (`stats.truncated`), or a
+missing, duplicate or unknown id rejects the whole batch, and a failed batch
+is retried once with double the output allowance.
+`apply_batch_results` writes only `new_name` (plus `named` and the grounding
+words) back into the manifest; `accept_model_name` keeps a name only if it has
+2-5 words, at most `ORGANIZE_MAX_STEM_CHARS` characters, no illegal characters
+or foreign extension, is not reserved or weak, and every meaningful word is
+grounded in the excerpt (plural-tolerant). A null or invalid name leaves the
+file with its original filename; code never invents a name.
+
+`build_plan` maps every file to its copy destination. With `folders` the folder
+comes from `group_by` - `type` (Documents, PDFs, Spreadsheets, ..., Other),
+`extension` (PDF, PNG, ...), `date` (modified `YYYY-MM`) or `content` (topic
+folders from one `model_folders` call over one-line hints; unlisted or
+unreadable files keep their type folder) - inside the output folder; with
+`rename` only, the original folder structure is mirrored inside the output.
+The output defaults to `organized` for the workspace root or
+`<folder>-organized` beside a subfolder and must differ from the source.
+`unique_destination` resolves collisions against planned names and files
+already on disk with `"Name (2)"`, never overwriting. `dry_run` returns the
+full `- original` / `+ copy` preview and stops.
+
+A real run copies each file into the output (re-checking that the source is
+unchanged since scanning), verifies the copy byte-for-byte (`same_contents`)
+and removes it on mismatch. The undo manifest `.jynuu/organize/undo-*.json`
+plus `last.json` records `from`, `to`, bytes and grounding words;
+`probe_manifest_moves` (behind `acceptance::apply` L1 and
+the `verification::findings_for` content check L2) checks every copy exists with the same bytes as
+its untouched original, every original is still in place, and each
+content-based name is still grounded in the copied file; after an undo it
+checks the copies are gone and the originals remain. `{"undo": true}` removes
+the copies recorded in the newest manifest and only the empty folders the run
+created; originals are never touched.
 
 ### Coding tools
 
@@ -218,7 +288,13 @@ job appears as a `BackgroundCommand` event, and on completion either a `wait`
 call returns the result inline or the API's finish hook resumes the session
 that owns the command. `wait` blocks at most `SHELL_WAIT_MAX_MS` (270 s) and
 returns with the job still running when the window closes. A job cancelled
-through `cancel` is silent.
+through `cancel` is silent. The job list is written to
+`<data_dir>/background/jobs.json` after every start, settle and claim
+(`BACKGROUND_JOBS_KEEP` 50 settled records kept, atomic replace via
+`jobs.json.tmp`). A job still running when the app stopped is settled as
+`Interrupted` on the next start: its waiter is gone, so the exit code is
+unknown and the output file is kept as its result; an undelivered settled job
+still reaches its session on the next turn.
 
 ## Presets and modes
 

@@ -111,8 +111,8 @@ async fn handle(state: Arc<AppState>, socket: WebSocket) {
                     running.cancel.cancel();
                 }
             }
-            ClientEvent::ApprovalResponse { id, allowed } => {
-                state.hub.resolve_approval(&id, allowed).await;
+            ClientEvent::ApprovalResponse { id, allowed, edits } => {
+                state.hub.resolve_approval(&id, allowed, edits).await;
             }
             ClientEvent::TaskControl { task_id, action } => {
                 match state.tasks.control(&task_id, action) {
@@ -271,6 +271,7 @@ fn fail(transport: &Transport, message_id: &str, error: String) {
         tokens_used: 0,
         duration_ms: 0,
         cancelled: false,
+        paused: false,
         plan: None,
         plan_goal: None,
     });
@@ -455,6 +456,7 @@ async fn with_run_slot(
             tokens_used: 0,
             duration_ms: 0,
             cancelled: false,
+            paused: false,
             plan: None,
             plan_goal: None,
         });
@@ -822,14 +824,20 @@ async fn run_turn(
             state.manager.record_decode_tps(None);
             if let Some(session_id) = payload.session_id.as_deref() {
                 let steps = serde_json::to_value(&result.steps).unwrap_or(serde_json::json!([]));
-                let _ = state.store.append_message(
+                if let Ok(saved) = state.store.append_message(
                     session_id,
                     "assistant",
                     &result.text,
                     result.plan.as_ref(),
                     result.plan_goal.as_deref(),
                     &steps,
-                );
+                ) {
+                    // A paused turn keeps its status on disk, so a reloaded
+                    // transcript draws the same tag it drew live.
+                    if result.paused {
+                        let _ = state.store.mark_paused(&saved.id);
+                    }
+                }
             }
             transport.emit(ServerEvent::AgentComplete {
                 plan: result.plan.clone().unwrap_or_default(),
@@ -841,6 +849,7 @@ async fn run_turn(
                 tokens_used: result.tokens,
                 duration_ms: result.duration_ms,
                 cancelled: result.cancelled,
+                paused: result.paused,
                 plan: result.plan,
                 plan_goal: result.plan_goal,
             });
@@ -853,6 +862,7 @@ async fn run_turn(
                 tokens_used: 0,
                 duration_ms: 0,
                 cancelled: matches!(error, jynuu_core::LoaderError::Cancelled),
+                paused: false,
                 plan: None,
                 plan_goal: None,
             });
@@ -1000,6 +1010,10 @@ async fn task_executor(state: &Arc<AppState>) -> Arc<dyn jynuu_agent::task::JobE
 #[async_trait::async_trait]
 impl ApprovalGate for SocketGate {
     async fn request(&self, request: ApprovalRequest) -> bool {
+        self.request_with(request).await.allowed
+    }
+
+    async fn request_with(&self, request: ApprovalRequest) -> jynuu_agent::ApprovalReply {
         self.transport.approval(
             &request.id,
             &request.call_id,
@@ -1011,7 +1025,7 @@ impl ApprovalGate for SocketGate {
         self.hub
             .await_approval(&request.id)
             .await
-            .unwrap_or(false)
+            .unwrap_or_default()
     }
 }
 

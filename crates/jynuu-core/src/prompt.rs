@@ -45,19 +45,33 @@ pub const SHELL_RULE_PLACEHOLDER: &str = "${SHELL_RULE}";
 /// What an office preset is told when the shell really is unavailable.
 pub const NO_SHELL_RULE: &str = "This mode has no shell and no git. If the task needs one, say so and ask the user to switch mode rather than pretending the step happened.";
 
+/// Whether an executable sits on PATH, matching `select_shell`'s lookup order.
+fn on_path(exe: &str) -> bool {
+    std::env::var_os("PATH")
+        .map(|paths| std::env::split_paths(&paths).any(|dir| dir.join(exe).is_file()))
+        .unwrap_or(false)
+}
+
 /// What the model needs to know about the shell a `shell` call lands in.
 ///
-/// The executor runs `cmd.exe /C` on Windows and `/bin/sh` elsewhere. A model
-/// that writes `python3 -m ... && rm -f ...` on Windows fails before the
-/// command starts (`'python3' is not recognized`), and one live run lost every
-/// test, smoke and verification step to exactly that. The prompt names the
-/// shell and its spelling once, and only when the turn actually has a shell.
+/// The OpenCode `shell` executor selects `pwsh` then `powershell` then Git Bash
+/// then `COMSPEC` on Windows (and `$SHELL`/bash/sh on Unix). Telling the model
+/// `cmd.exe` while PowerShell runs made it write bash heredocs (`python << 'EOF'`)
+/// that PowerShell rejects at the `<` token. Name the shell the executor will
+/// actually start, and only when the turn actually has a shell.
 pub fn shell_note() -> &'static str {
-    if cfg!(windows) {
-        "Commands run in Windows cmd.exe: use `python` (not `python3`), `py -3`, `del`, `dir /s /b`, `type`, `more`, `findstr`; do not use POSIX commands (`rm`, `find`, `printf`, `tail`, `grep`, `cat`) or `VAR=value cmd` prefixes - set variables with `set VAR=value && cmd`. Put a subfolder in `workdir`; do not write `cd folder &&` in the command."
-    } else {
-        "Commands run in /bin/sh: use POSIX shell syntax, and `python3` for Python. Put a subfolder in `workdir`; do not write `cd folder &&` in the command."
-    }
+    static NOTE: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    *NOTE.get_or_init(|| {
+        if cfg!(windows) {
+            if on_path("pwsh.exe") || on_path("powershell.exe") {
+                "Commands run in Windows PowerShell (not Command Prompt and not bash): use PowerShell cmdlets such as Get-ChildItem, Move-Item, Rename-Item and Remove-Item, $variables, and single-quoted strings. Never write bash heredocs (`<< 'EOF'`) and do not write a script file for simple file moves or renames. Put a subfolder in `workdir`; do not write `cd folder &&` in the command."
+            } else {
+                "Commands run in the Windows Command Prompt (or Git Bash if no PowerShell is installed): use dir, type, move and set VAR=value, and do not use bash heredocs. Put a subfolder in `workdir`; do not write `cd folder &&` in the command."
+            }
+        } else {
+            "Commands run in a POSIX shell (/bin/sh or bash): use POSIX shell syntax and avoid heredocs for short tasks. Put a subfolder in `workdir`; do not write `cd folder &&` in the command."
+        }
+    })
 }
 
 fn has_tool(tools: &[String], name: &str) -> bool {
@@ -123,6 +137,11 @@ pub fn tool_guidance(tools: &[String]) -> String {
              the text after the line-number prefix a read page shows (`140: `), not the \
              numbers."
                 .to_string(),
+        );
+    }
+    if has_tool(tools, "organize_files") {
+        lines.push(
+            "- organize_files sorts and renames a whole folder in one call (undoable).".to_string(),
         );
     }
     if lines.is_empty() {
@@ -274,7 +293,11 @@ mod tests {
             &tools(&["read", "shell"]),
             &ModelProfile::default(),
         );
-        let expected = if cfg!(windows) { "cmd.exe" } else { "/bin/sh" };
+        let expected = if cfg!(windows) {
+            if on_path("pwsh.exe") || on_path("powershell.exe") { "Windows PowerShell" } else { "Command Prompt" }
+        } else {
+            "/bin/sh"
+        };
         assert!(with_shell.contains(expected), "{with_shell}");
 
         let without_shell = render_system(
@@ -282,8 +305,7 @@ mod tests {
             &tools(&["read", "write"]),
             &ModelProfile::default(),
         );
-        assert!(!without_shell.contains("cmd.exe"), "{without_shell}");
-        assert!(!without_shell.contains("/bin/sh"), "{without_shell}");
+        assert!(!without_shell.contains(expected), "{without_shell}");
     }
 
     #[test]
@@ -311,8 +333,7 @@ mod tests {
             &ModelProfile::default(),
         );
         assert!(!with_shell.contains("no shell and no git"), "{with_shell}");
-        let expected = if cfg!(windows) { "cmd.exe" } else { "/bin/sh" };
-        assert!(with_shell.contains(expected), "{with_shell}");
+        assert!(with_shell.contains("Commands run in"), "{with_shell}");
         assert!(with_shell.contains("MODE: Presentation"), "{with_shell}");
     }
 
@@ -325,7 +346,16 @@ mod tests {
             &ModelProfile::default(),
         );
         assert!(without_shell.contains(NO_SHELL_RULE), "{without_shell}");
-        assert!(!without_shell.contains("cmd.exe"), "{without_shell}");
+        assert!(!without_shell.contains("Commands run in"), "{without_shell}");
+    }
+
+    #[test]
+    fn organize_guidance_appears_only_when_the_tool_is_offered() {
+        let preset = presets::default_preset();
+        let with = render_system(&preset, &tools(&["organize_files"]), &ModelProfile::default());
+        assert!(with.contains("organize_files sorts and renames"), "{with}");
+        let without = render_system(&preset, &tools(&["read"]), &ModelProfile::default());
+        assert!(!without.contains("organize_files sorts and renames"), "{without}");
     }
 
     #[test]

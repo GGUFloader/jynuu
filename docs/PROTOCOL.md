@@ -68,7 +68,7 @@ Example:
 | `agent_plan_update` | `phase?`, `plan`, `goal` | The plan changed |
 | `agent_stopped` | `reason?` | The turn was stopped |
 | `agent_complete` | `plan`, `phase_log` | The run ended with its plan |
-| `message_complete` | `message_id`, `content`, `tokens_used`, `duration_ms`, `cancelled`, `plan?`, `plan_goal?` | Terminal event of a turn |
+| `message_complete` | `message_id`, `content`, `tokens_used`, `duration_ms`, `cancelled`, `paused`, `plan?`, `plan_goal?` | Terminal event of a turn; `paused` means it stopped at a limit with work left and the run can be resumed |
 | `error` | `message` | An error to show |
 | `done` | — | End of a stream |
 | `heartbeat` | `ts` | Keep-alive |
@@ -92,7 +92,7 @@ Example:
 | `workspace_changed` | `path` | The workspace root changed |
 | `tasks_snapshot` | `tasks` | Every durable task, newest first (sent on connect) |
 | `task_updated` | `task` | One task view changed |
-| `background_command` | `id`, `command`, `session_id?`, `status`, `exit_code?`, `output_preview?`, `output_path?`, `message` | A background command started or settled; `status` is `running` / `completed` / `failed` / `cancelled` |
+| `background_command` | `id`, `command`, `session_id?`, `status`, `exit_code?`, `output_preview?`, `output_path?`, `message` | A background command started or settled; `status` is `running` / `completed` / `failed` / `cancelled`, or `interrupted` when the app stopped while it ran (loaded from the job file on restart) |
 
 ### Context and memory
 
@@ -239,6 +239,7 @@ pub struct StoredMessage {
     pub content: String,
     pub plan: Option<Plan>,
     pub plan_goal: Option<String>,
+    pub paused: bool, // the reply is a turn that paused at a limit
     pub steps: Value,
     pub created_at: String,
 }
@@ -346,7 +347,10 @@ server → message_complete                  (terminal; content is the reply)
 While a turn runs the server may also emit `context_usage`,
 `context_compacted`, `memory_updated`, `context_note`, `background_command`,
 `task_updated`, `tasks_snapshot` and `heartbeat`. `stop` from the client ends
-the turn with `message_complete { cancelled: true }`.
+the turn with `message_complete { cancelled: true }`. A turn that pauses at a
+limit (model calls, wall clock or context) ends with
+`message_complete { paused: true, cancelled: false }`; the work stands and the
+run stays resumable.
 
 ## Tests that pin the contract
 

@@ -373,6 +373,17 @@ pub const SHELL_OUTPUT_MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// minutes, just under the prompt-cache TTL). It returns with the jobs still
 /// running when the window closes; the model calls it again to keep waiting.
 pub const SHELL_WAIT_MAX_MS: u64 = 270_000;
+/// Where background command records live, under `data_dir`.
+///
+/// Never the workspace: like runs and tasks, the job list is the app's
+/// bookkeeping. The record beside the workspace keeps a command's id, status
+/// and output pointer after a restart; its output stays in `.jynuu/shell-output`.
+pub const BACKGROUND_DIR: &str = "background";
+/// How many settled background command records are kept on disk across restarts.
+///
+/// Oldest settled records are dropped first; a running job is never dropped,
+/// because its record is what lets a restart settle it as interrupted.
+pub const BACKGROUND_JOBS_KEEP: usize = 50;
 
 /// The evidence page handed to an answer call.
 ///
@@ -432,6 +443,32 @@ pub const TURN_STEP_CEILING: usize = 64;
 /// number is the plan being broadcast on every step, which is quadratic in the
 /// step count - so it is a transport bound, not a reasoning one.
 pub const FANOUT_MAX_ITEMS: usize = 256;
+
+/// How many files one `organize_files` call may sweep, rename and move in code.
+///
+/// Bulk organization is deterministic once the user names the rule: one tool
+/// call handles a whole folder with no per-file model call and no per-file
+/// decode. Five thousand covers a messy Downloads or Desktop folder while
+/// bounding the walk and the undo manifest a single call writes.
+pub const ORGANIZE_MAX_FILES: usize = 5_000;
+/// Longest cleaned file stem before the extension (characters, not bytes).
+pub const ORGANIZE_MAX_STEM_CHARS: usize = 100;
+/// How many `- old` / `+ new` pairs an approval preview or tool reply lists.
+pub const ORGANIZE_PREVIEW_ROWS: usize = 40;
+/// Content tokens of one file kept in the master manifest and shown to the
+/// model when it names the file: about 100 tokens (~400 chars), never the
+/// whole document.
+pub const ORGANIZE_NAME_EXCERPT_TOKENS: usize = 100;
+/// Files one naming call names at once (the default; a call may ask for
+/// another batch size). A batch is cheaper than one call per file and small
+/// enough that a truncated reply loses few names.
+pub const ORGANIZE_NAME_BATCH: usize = 40;
+/// Generation budget for one compact JSON result the model writes (no thinking
+/// spent: naming runs with reasoning off).
+pub const ORGANIZE_NAME_MAX_TOKENS: usize = 24;
+/// Model requests one naming run sends at a time. The local engine serves one
+/// sequence, so competing requests queue instead of speeding anything up.
+pub const ORGANIZE_NAME_CONCURRENCY: usize = 1;
 
 /// How many separate tasks one request may name.
 ///

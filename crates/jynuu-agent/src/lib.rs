@@ -61,12 +61,27 @@ pub struct ApprovalRequest {
     pub description: Option<String>,
 }
 
+/// What the user answered on the approval card: allow or deny, plus any
+/// per-row edits made on an editable preview (renames, skipped rows).
+#[derive(Debug, Clone, Default)]
+pub struct ApprovalReply {
+    pub allowed: bool,
+    pub edits: Vec<jynuu_protocol::RowEdit>,
+}
+
 /// The gate. The WebSocket implementation sends a card and waits for the
 /// answer; an unattended run gets `DenyAll`, because a command must fail
 /// closed rather than run because nobody was asked.
 #[async_trait]
 pub trait ApprovalGate: Send + Sync {
     async fn request(&self, request: ApprovalRequest) -> bool;
+
+    /// Approval with the edits from an editable preview. Gates that only have
+    /// yes/no answer through `request`.
+    async fn request_with(&self, request: ApprovalRequest) -> ApprovalReply {
+        let allowed = self.request(request).await;
+        ApprovalReply { allowed, edits: Vec::new() }
+    }
 }
 
 pub use agent::{class_for, Agent, AgentRun, RunResult};

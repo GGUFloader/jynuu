@@ -123,13 +123,14 @@ fn Turn(message: Message) -> impl IntoView {
     let plan = message.plan.clone();
     let stream = message.stream.clone();
     let cancelled = message.cancelled;
+    let paused = message.paused;
     view! {
         <div class="msg">
             <div class="msg-role">
                 <span>"Assistant"</span>
-                <Show when=move || cancelled>
-                    <span class="tag replaced">"stopped"</span>
-                </Show>
+                {turn_tag(cancelled, paused).map(|(class, label, title)| view! {
+                    <span class=class title=title>{label}</span>
+                })}
             </div>
             // The whole turn in one ordered stream: each step's thinking,
             // tool parts and, at the end, the answer text.
@@ -292,5 +293,50 @@ fn EmptyState() -> impl IntoView {
                 }).collect::<Vec<_>>()}
             </div>
         </div>
+    }
+}
+
+/// The status tag a finished turn carries beside "Assistant".
+///
+/// A turn the reader stopped is "stopped". A turn that paused at a limit
+/// (model calls, time or context) is not a failure and not finished: it is
+/// "paused". The reply says the same in a sentence, but the header is where a
+/// reader looks for status, and the stored flag keeps the tag after a reload.
+fn turn_tag(
+    cancelled: bool,
+    paused: bool,
+) -> Option<(&'static str, &'static str, &'static str)> {
+    if cancelled {
+        Some(("tag replaced", "stopped", "You stopped this turn."))
+    } else if paused {
+        Some((
+            "tag paused",
+            "paused",
+            "Stopped before it finished. The work is kept and the run can be resumed.",
+        ))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::turn_tag;
+
+    #[test]
+    fn a_paused_turn_shows_its_status_beside_the_assistant_label() {
+        let (class, label, title) = turn_tag(false, true).expect("a paused turn has a tag");
+        assert_eq!(label, "paused");
+        assert_eq!(class, "tag paused");
+        assert!(title.contains("resumed"), "{title}");
+    }
+
+    #[test]
+    fn a_stopped_turn_keeps_its_own_tag_and_a_finished_one_has_none() {
+        assert_eq!(
+            turn_tag(true, false).map(|(_, label, _)| label),
+            Some("stopped")
+        );
+        assert!(turn_tag(false, false).is_none());
     }
 }

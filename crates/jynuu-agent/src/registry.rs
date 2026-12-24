@@ -28,8 +28,9 @@ pub const TOOLS_CONFIG_FILE: &str = ".jynuu-tools.json";
 /// and the rest of `opencode::tools()` replace `read_file`, `write_file`,
 /// `edit_file`, `edit_files`, `search_files` and `run_command`. A workspace
 /// whose activation file predates the switchover gets the ported tools without
-/// being re-picked by hand.
-pub const TOOLS_DEFAULTS_VERSION: u32 = 17;
+/// being re-picked by hand. 18 adds `organize_files`, the one-call bulk sort
+/// and rename tool for messy folders.
+pub const TOOLS_DEFAULTS_VERSION: u32 = 18;
 
 /// Legacy tools the OpenCode ports replace. They stay implemented in their
 /// modules, but the registry no longer ships them: the ported tool is the one
@@ -62,6 +63,7 @@ pub const ON_BY_DEFAULT_TOOLS: &[&str] = &[
     "edit",
     "append_line",
     "move_file",
+    "organize_files",
     "shell",
     "run_tests",
     "git",
@@ -186,6 +188,7 @@ impl ToolRegistry {
             .chain(tools::testing::tools())
             .chain(tools::office::tools())
             .chain(tools::folders::tools())
+            .chain(tools::organize::tools())
         {
             let name = tool.name();
             if RETIRED_TOOLS.contains(&name) || tools.contains_key(name) {
@@ -365,28 +368,6 @@ impl ToolRegistry {
                 "{name} is switched off in this workspace. Turn it on in Settings -> Tools."
             )));
         }
-        if tool.requires_approval(&args)
-            && !auto_approve
-            && !allowlisted_without_approval(name, &args)
-        {
-            let preview = tool.approval_preview(&self.workspace, &args);
-            let allowed = gate
-                .request(super::ApprovalRequest {
-                    id: format!("apr_{}", uuid::Uuid::new_v4().simple()),
-                    call_id: call_id.to_string(),
-                    tool: name.to_string(),
-                    args: args.clone(),
-                    preview,
-                    description: Some(describe(name, &args)),
-                })
-                .await;
-            if !allowed {
-                return Err(ToolError::Denied);
-            }
-        }
-        if cancel.is_cancelled() {
-            return Err(ToolError::Cancelled);
-        }
         let ctx = ToolContext {
             workspace: self.session_workspace(),
             handed_over: self.handed_over.clone(),
@@ -397,6 +378,38 @@ impl ToolRegistry {
             session_id: self.session_id.clone(),
             cancel: cancel.clone(),
         };
+        let mut args = args;
+        if tool.requires_approval(&args)
+            && !auto_approve
+            && !allowlisted_without_approval(name, &args)
+        {
+            // The preview is prepared before the card is shown, so a call whose
+            // real effect takes analysis (bulk organize: inspect, name, plan)
+            // presents exactly what it will do. Nothing is changed here.
+            let preview = tool.prepare(&ctx, &args).await;
+            let reply = gate
+                .request_with(super::ApprovalRequest {
+                    id: format!("apr_{}", uuid::Uuid::new_v4().simple()),
+                    call_id: call_id.to_string(),
+                    tool: name.to_string(),
+                    args: args.clone(),
+                    preview,
+                    description: Some(describe(name, &args)),
+                })
+                .await;
+            if !reply.allowed {
+                return Err(ToolError::Denied);
+            }
+            if !reply.edits.is_empty() {
+                // Per-row edits from the card travel with the call: the tool
+                // that owns the editable plan applies them to the plan it just
+                // prepared. No other tool reads this key.
+                args["edits"] = serde_json::json!(reply.edits);
+            }
+        }
+        if cancel.is_cancelled() {
+            return Err(ToolError::Cancelled);
+        }
         tool.execute(&ctx, args).await
     }
 
@@ -585,6 +598,7 @@ fn describe(name: &str, args: &Value) -> String {
         "glob" => "Find files",
         "cd" => "Change directory",
         "move_file" => "Move",
+        "organize_files" => "Organize files in",
         "delete_file" => "Delete",
         _ => "Use",
     };

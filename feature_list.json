@@ -745,6 +745,33 @@
    "dependencies": [],
    "status": "done",
    "evidence": "scripts/package-desktop.ps1 -SkipRuntime rebuilt dist/Jynuu-0.1.0-CPU-x64-setup.exe (28,862,341 bytes, sha256 f4392f2f...) and dist/Jynuu-0.1.0-CUDA-x64-setup.exe (434,779,820 bytes, sha256 f6a23ac9...) with dist/README.txt and dist/SHA256SUMS.txt, after the CPU planner fix, error-detail UI and console-hiding changes (all source edits 20:08, installers 20:13/20:24). Installers include plain_path model path handling, tool-row disclosures, launchers without model checks/mock fallback, GUI-subsystem release exe and CREATE_NO_WINDOW children."
+  },
+  {
+   "id": "feat-paused-wording",
+   "name": "The window shows a paused or resumable run status, not only the reply text",
+   "dependencies": [
+    "feat-resume-control"
+   ],
+   "status": "done",
+   "evidence": "ui/src/components/chat.rs: turn_tag(cancelled, paused) draws the red 'stopped' tag for a cancelled turn and an amber 'paused' tag (title: stopped before it finished, work kept, run can be resumed) beside Assistant; ui/src/components/app.rs push_user_message and ui/src/store.rs Message carry paused and hydrate restores it; style.css .tag.paused. Server: RunResult.paused is true when run_loop stops at a ceiling/context/stall (turn.rs), the planned path stops (agent.rs run_inner) or the context refusal path returns (agent.rs run); ServerEvent::MessageComplete carries paused (serde default, additive protocol field), ws.rs emits it and marks the appended reply paused (SessionStore::mark_paused) so a reload draws the same tag; StoredMessage.paused with additive migration user_version 4 (messages.paused column). Docs PROTOCOL.md and UI.md updated. Tests: a_paused_reply_is_remembered_after_a_reload and a_version_one_database_migrates_additively_with_empty_checkpoint_defaults (jynuu-store 11 passed); context_recovery_resume_after_stop_keeps_the_completed_write_count_at_one asserts first.paused, !second.paused and stored flags [false,true,false] (jynuu-api turn 1 passed, 19 filtered); jynuu-protocol passed; cd ui && cargo test 87 passed, 0 failed; cargo check --workspace --all-targets exit 0; ui cargo check --target wasm32-unknown-unknown exit 0; trunk build --release success. jynuu-agent lib full run: 1107 passed with one unrelated load-sensitive failure per run (warm prefix test, then shell timeout test); each passes alone. Not rebuilt: installers. Not viewed in the app."
+  },
+  {
+   "id": "feat-background-persist",
+   "name": "Background commands survive an app restart: the job list is on disk and restored at startup",
+   "dependencies": [
+    "feat-shell-background"
+   ],
+   "status": "done",
+   "evidence": "crates/jynuu-agent/src/background.rs: BackgroundCommands::open(data_dir) loads <data_dir>/background/jobs.json and persists after start/finish/cancel/wait/take_finished_for/claim_delivery via atomic jobs.json.tmp + rename (sync_all); a corrupt file is moved to jobs.json.corrupt; SavedJob stores epoch-ms times, status, exit code, output preview, message and claimed/delivered/silent flags; started_at/finished_at are SystemTime. A job still Running at load is settled Interrupted (new BackgroundStatus, as_str 'interrupted', is_finished true) with the output preview read from its .jynuu/shell-output file and an 'interrupted when the app stopped' notification that still reaches the session; settled records beyond BACKGROUND_JOBS_KEEP (50) are pruned, a running job is kept. crates/jynuu-core/src/config.rs: BACKGROUND_DIR, BACKGROUND_JOBS_KEEP; AGENTS.md cap row updated. crates/jynuu-api/src/state.rs: AppState::new uses BackgroundCommands::open(&config.data_dir). tools/opencode/wait.rs elapsed uses SystemTime. Docs: AGENT.md, PROTOCOL.md (status interrupted), ARCHITECTURE.md (background/jobs.json). Tests: background::tests 8 passed (a_finished_job_survives_a_restart_with_its_output, a_job_running_at_shutdown_is_interrupted_with_its_output_file, delivery_flags_survive_a_restart, the_kept_job_records_are_bounded_and_the_running_one_stays, a_corrupt_job_file_is_moved_aside + 3 existing); tools::shell::tests 18 passed; tools::opencode::wait 9 passed; tools::opencode::cancel 8 passed; jynuu-protocol passed; jynuu-api --test turn a_background_command_that_settles_resumes_its_session passed (also asserts the reopened registry sees the job Completed and delivered); cargo check --workspace --all-targets exit 0. Not run: full workspace test suite; no real app restart tried."
+  },
+  {
+   "id": "feat-bulk-organize",
+   "name": "Messy folder sorted and renamed on copies, one call",
+   "dependencies": [
+    "feat-model-lifecycle"
+   ],
+   "status": "done",
+   "evidence": "organize tests 24 passed; real Qwen4 35B run copy-v4: 306.6 s, 0 approvals, 1 organize_files call, COMPLETE; verify ok: 500/500 originals intact, 500/500 copies."
   }
  ]
 }

@@ -11,6 +11,7 @@ pub mod files;
 pub mod folders;
 pub mod office;
 pub mod opencode;
+pub mod organize;
 pub(crate) mod replace;
 pub mod sandbox;
 pub mod shell;
@@ -171,6 +172,15 @@ pub trait Tool: Send + Sync {
         None
     }
 
+    /// Runs before the approval card when a call needs approval, so the card
+    /// can show the real effect of a call whose plan takes work to build (a
+    /// bulk organize inspects and names every file first). Must not modify the
+    /// workspace; `execute` runs only after the user allows the call. The
+    /// default is the synchronous preview every other tool already builds.
+    async fn prepare(&self, ctx: &ToolContext, args: &Value) -> Option<DiffPreview> {
+        self.approval_preview(&ctx.workspace, args)
+    }
+
     async fn execute(&self, ctx: &ToolContext, args: Value) -> ToolResult;
 }
 
@@ -227,5 +237,6 @@ pub fn diff_of(path: &str, before: &str, after: &str) -> Option<DiffPreview> {
             .to_string(),
         added,
         removed,
+        rows: Vec::new(),
     })
 }
