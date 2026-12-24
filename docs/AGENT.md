@@ -158,11 +158,27 @@ that would trigger a repair is deleted and reported.
 ### Bulk file organization
 
 `organize_files` (`tools/organize.rs`) handles "sort this folder and rename the
-files clearly" jobs. It works on copies: originals are never renamed, moved,
-deleted or overwritten, and the tool runs without an approval card
-(`requires_approval` false). The model decides WHAT (`operations`: `rename`,
+files clearly" jobs. It is offered by General, Code and every office preset
+(presentation, document, spreadsheet), because a request that lists file types
+can resolve into an office mode. It works on copies: originals are never
+renamed, moved, deleted or overwritten, and the tool runs without an approval
+card (`requires_approval` false). The model decides WHAT (`operations`: `rename`,
 `create_folders`/`move_files`, `rename_and_move` or `no_change`; the old
 `rename`/`folders` booleans remain aliases), the code does HOW.
+
+While it runs, `organize_files` streams live activity to the window instead of
+holding one silent tool row for minutes: `ToolContext.transport` emits
+`ServerEvent::ToolProgress` (`stage`, `done`/`total`, a feed `line` and `kind`
+(`step`/`info`/`rename`/`copy`/`warn`), plus a throttled `tail` and `tokens` from
+`Transport::tool_stream_progress`). Inner model calls (`name_batch`,
+`model_folders`, `model_projects`) run through `chat_stream_reporting`
+(`chat_stream` with a JSON tail and progress counting `"id"` items); the prompt,
+allowances and strict `parse_*` validation are unchanged. In the UI, `ui/store.rs`
+folds `ToolProgress` into one `RowKind::Activity` row per open tool (kept open
+until `ProgressToolResult`, `AgentStopped` or `MessageComplete`), drawn by
+`ui/src/components/activity.rs` under the step header: progress bar, auto-scrolling
+action log, live indented JSON preview while generating, and a compact completed
+card after the result.
 
 The workflow is manifest-driven. `scan` lists the target folder (hidden files
 and scratch dirs `.jynuu`, `_backups`, `.git`, `target`, `node_modules`

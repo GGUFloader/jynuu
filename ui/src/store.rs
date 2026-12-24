@@ -93,6 +93,8 @@ pub fn parse_change_row(content: &str) -> Option<(String, u32, u32)> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[allow(dead_code)] // ToolCall/ToolResult remain for the legacy ordered_rows tests.
 pub enum RowKind {
+    /// Live step-by-step feed from inside a long-running tool call.
+    Activity,
     /// One tool part: it starts running, then its result lands in the same row.
     Tool,
     ToolCall,
@@ -100,6 +102,51 @@ pub enum RowKind {
     Note,
     Notice,
     Change,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ActivityLine {
+    pub seq: u64,
+    pub kind: String,
+    pub text: String,
+}
+
+/// Step-by-step activity streamed from inside one tool call, kept on the tool's
+/// timeline entry so the card never rebuilds and stays after the run finishes.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ActivityFeed {
+    pub tool: String,
+    pub stage: String,
+    pub done: usize,
+    pub total: usize,
+    pub lines: Vec<ActivityLine>,
+    pub(crate) next_seq: u64,
+    pub tail: String,
+    pub tokens: usize,
+    pub finished: bool,
+    pub failed: bool,
+}
+
+impl ActivityFeed {
+    fn push_line(&mut self, kind: &str, text: &str) {
+        const MAX_LINES: usize = 360;
+        self.lines.push(ActivityLine {
+            seq: self.next_seq,
+            kind: kind.to_string(),
+            text: text.to_string(),
+        });
+        self.next_seq += 1;
+        if self.lines.len() > MAX_LINES {
+            let excess = self.lines.len() - MAX_LINES;
+            self.lines.drain(..excess);
+        }
+    }
+
+    fn finish(&mut self, failed: bool) {
+        self.finished = true;
+        self.failed = failed;
+        self.tail.clear();
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -122,12 +169,14 @@ pub struct Row {
     /// What the call changed on disk: path, added/removed lines, diff. The
     /// edit row shows the counts beside the file and the diff in its body.
     pub change: Option<FileChange>,
+    pub activity: Option<ActivityFeed>,
 }
 
 impl Row {
     fn new(kind: RowKind, content: impl Into<String>) -> Self {
         Self {
             kind,
+            activity: None,
             content: content.into(),
             detail: None,
             tool: None,
@@ -388,6 +437,20 @@ fn push_reasoning(
             open: true,
         }),
     );
+}
+
+/// Mark any still-open activity feeds as finished (turn stopped or finished
+/// without a tool result row, e.g. a cancel).
+fn close_activities(live: &mut Live, failed: bool) {
+    for entry in &mut live.stream {
+        if let Entry::Row(row) = &mut entry.entry {
+            if let Some(feed) = row.activity.as_mut() {
+                if !feed.finished {
+                    feed.finish(failed || feed.failed);
+                }
+            }
+        }
+    }
 }
 
 fn push_row(live: &mut Live, row: Row) {
@@ -1141,6 +1204,78 @@ impl Store {
                 // Live only. Never a row, never persisted.
                 self.live.update(|live| live.announce = Some(content));
             }
+            ServerEvent::ToolProgress {
+                step,
+                tool,
+                stage,
+                done,
+                total,
+                line,
+                kind,
+                tail,
+                tokens,
+            } => {
+                self.live.update(|live| {
+                    live.active = true;
+                    live.announce = None;
+                    let step = step.or(live.step);
+                    let open_index = live.stream.iter().rposition(|entry| match &entry.entry {
+                        Entry::Row(row) => {
+                            row.kind == RowKind::Activity
+                                && row.step == step
+                                && row
+                                    .activity
+                                    .as_ref()
+                                    .is_some_and(|feed| !feed.finished)
+                        }
+                        _ => false,
+                    });
+                    if let Some(index) = open_index {
+                        if let Entry::Row(row) = &mut live.stream[index].entry {
+                            if let Some(feed) = row.activity.as_mut() {
+                                if feed.stage != stage {
+                                    feed.stage = stage.clone();
+                                    feed.tail.clear();
+                                    feed.tokens = 0;
+                                }
+                                feed.done = done;
+                                feed.total = total;
+                                if let Some(text) = tail {
+                                    feed.tail = text;
+                                }
+                                if let Some(count) = tokens {
+                                    feed.tokens = count;
+                                }
+                                if !line.trim().is_empty() {
+                                    feed.push_line(
+                                        kind.as_deref().unwrap_or("info"),
+                                        &line,
+                                    );
+                                }
+                            }
+                            row.content = stage;
+                        }
+                    } else {
+                        let mut row = Row::new(RowKind::Activity, &stage);
+                        row.step = step;
+                        row.tool = Some(tool.clone());
+                        let mut feed = ActivityFeed {
+                            tool,
+                            stage,
+                            done,
+                            total,
+                            tail: tail.unwrap_or_default(),
+                            tokens: tokens.unwrap_or(0),
+                            ..ActivityFeed::default()
+                        };
+                        if !line.trim().is_empty() {
+                            feed.push_line(kind.as_deref().unwrap_or("info"), &line);
+                        }
+                        row.activity = Some(feed);
+                        push_row(live, row);
+                    }
+                });
+            }
             ServerEvent::ProgressNotice { content, step } => {
                 // A run's raw outcome report is diagnostic; the transcript
                 // keeps the model's answer, not the appended dump.
@@ -1173,9 +1308,23 @@ impl Store {
                 change,
                 step,
             } => {
+                let tool_name = tool.clone();
                 self.live.update(|live| {
                     live.active = true;
                     live.announce = None;
+                    for entry in &mut live.stream {
+                        if let Entry::Row(row) = &mut entry.entry {
+                            if row.kind == RowKind::Activity {
+                                if let Some(feed) = row.activity.as_mut() {
+                                    if !feed.finished
+                                        && (tool_name.is_empty() || feed.tool == tool_name)
+                                    {
+                                        feed.finish(!success);
+                                    }
+                                }
+                            }
+                        }
+                    }
                     let tool = if tool.is_empty() { None } else { Some(tool) };
                     let step = step.or(live.step);
                     push_tool_result(
@@ -1299,6 +1448,7 @@ impl Store {
                 let now = now_ms();
                 self.live.update(|live| {
                     live.phase = Some("stopped".to_string());
+                    close_activities(live, true);
                     close_all_thoughts(live, now);
                     close_text(live, None);
                 });
@@ -1320,6 +1470,7 @@ impl Store {
                 // Close any call still open (a cancelled turn or an old
                 // server), so its thought is finished in the stored message.
                 let mut live = self.live.get_untracked();
+                close_activities(&mut live, cancelled);
                 close_all_thoughts(&mut live, now_ms());
                 close_text(&mut live, None);
                 ensure_text(&mut live, &content);
@@ -1599,6 +1750,7 @@ impl Store {
                             result: None,
                             error: None,
                             change,
+                            activity: None,
                         })
                     };
                     stream.push(StreamEntry { id: next_id, entry });
@@ -1866,6 +2018,61 @@ mod tests {
     }
 
     #[test]
+    fn tool_progress_streams_into_one_activity_card_and_finishes_on_result() {
+        let store = Store::new();
+        let progress = |stage: &str, done: usize, line: &str, kind: &str| {
+            ServerEvent::ToolProgress {
+                step: Some(1),
+                tool: "organize_files".into(),
+                stage: stage.into(),
+                done,
+                total: 500,
+                line: line.into(),
+                kind: Some(kind.into()),
+                tail: Some("{\"results\":".into()),
+                tokens: Some(done),
+            }
+        };
+        store.apply(progress("Naming batch 1 of 14", 0, "Batch 1 started", "step"));
+        store.apply(progress("Naming batch 1 of 14", 40, "old.html  ->  New Name.html", "rename"));
+        store.apply(progress("Naming batch 2 of 14", 40, "Batch 2 started", "step"));
+
+        store.live.with(|live| {
+            let cards: Vec<&ActivityFeed> = live
+                .stream
+                .iter()
+                .filter_map(|entry| match &entry.entry {
+                    Entry::Row(row) if row.kind == RowKind::Activity => row.activity.as_ref(),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(cards.len(), 1, "one running tool keeps one activity card");
+            let feed = cards[0];
+            assert_eq!(feed.stage, "Naming batch 2 of 14");
+            assert_eq!(feed.lines.len(), 3);
+            assert_eq!(feed.done, 40);
+        });
+
+        store.apply(ServerEvent::ProgressToolResult {
+            content: "Organized 500 file(s)".into(),
+            tool: "organize_files".into(),
+            success: true,
+            result: Some("Organized 500".into()),
+            error: None,
+            document: None,
+            change: None,
+            step: Some(1),
+        });
+        store.live.with(|live| {
+            assert!(live.stream.iter().any(|entry| matches!(
+                &entry.entry,
+                Entry::Row(row) if row.kind == RowKind::Activity
+                    && row.activity.as_ref().is_some_and(|f| f.finished && f.tail.is_empty())
+            )));
+        });
+    }
+
+    #[test]
     fn a_change_row_parses_its_path_and_counts() {
         assert_eq!(
             parse_change_row(r"C:/work/src/store.rs (+49 -0)"),
@@ -1956,6 +2163,7 @@ mod tests {
             result: None,
             error: None,
             change: None,
+            activity: None,
         }
     }
 

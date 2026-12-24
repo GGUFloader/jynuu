@@ -431,6 +431,7 @@ mod tests {
             background: crate::background::BackgroundCommands::new(),
             session_id: None,
             cancel: CancellationToken::new(),
+            transport: None,
         };
         let output = RunTests
             .execute(&ctx, json!({}))

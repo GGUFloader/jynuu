@@ -1327,6 +1327,7 @@ mod tests {
             background: crate::background::BackgroundCommands::new(),
             session_id: None,
             cancel: tokio_util::sync::CancellationToken::new(),
+            transport: None,
         };
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let error = runtime

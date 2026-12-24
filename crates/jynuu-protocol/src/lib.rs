@@ -830,6 +830,34 @@ pub enum ServerEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         step: Option<usize>,
     },
+    /// Live progress reported from inside a running tool call. Streams while
+    /// the tool is still working so a long multi-stage tool (bulk organize,
+    /// large batch jobs) shows its steps, decisions and per-item results as
+    /// they happen instead of one frozen row for several minutes.
+    ToolProgress {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        step: Option<usize>,
+        tool: String,
+        /// What the tool is doing right now, e.g. "Naming batch 3 of 14".
+        stage: String,
+        /// Completed units in this stage and its total (0 total = indeterminate).
+        done: usize,
+        total: usize,
+        /// One line to append to the live activity feed. Empty when this event
+        /// only updates the stage, counters or stream tail.
+        #[serde(default)]
+        line: String,
+        /// Visual kind of `line`: "step", "info", "rename", "copy", "warn".
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+        /// Live tail of a model call running inside the tool (partial output).
+        /// `None` leaves the previous tail alone; `Some("")` clears it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tail: Option<String>,
+        /// Tokens generated so far by that inner model call.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tokens: Option<usize>,
+    },
     ProgressNotice {
         content: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1581,6 +1609,30 @@ mod tests {
         assert_eq!(wire["type"], "context_note");
         let back: ServerEvent = serde_json::from_value(wire).unwrap();
         assert!(matches!(back, ServerEvent::ContextNote { note: Some(_), .. }));
+    }
+
+    #[test]
+    fn tool_progress_serializes_with_snake_case_tag_and_defaults() {
+        let event = ServerEvent::ToolProgress {
+            step: Some(1),
+            tool: "organize_files".into(),
+            stage: "Naming batch 1 of 14".into(),
+            done: 40,
+            total: 500,
+            line: "DL-38879942.html -> North Sales Report.html".into(),
+            kind: Some("rename".into()),
+            tail: None,
+            tokens: None,
+        };
+        let wire = serde_json::to_value(&event).unwrap();
+        assert_eq!(wire["type"], "tool_progress");
+        assert_eq!(wire["stage"], "Naming batch 1 of 14");
+        let back: ServerEvent = serde_json::from_value(wire).unwrap();
+        assert!(matches!(
+            back,
+            ServerEvent::ToolProgress { done: 40, total: 500, ref tool, .. }
+                if tool == "organize_files"
+        ));
     }
 
     #[test]

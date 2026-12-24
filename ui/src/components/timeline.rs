@@ -493,6 +493,9 @@ pub(crate) fn tool_view(row: &Row, title: Option<&str>) -> AnyView {
 }
 
 pub fn row_view(row: &Row) -> AnyView {
+    if row.kind == RowKind::Activity {
+        return view! { <crate::components::activity::ActivityCard row=row.clone() /> }.into_any();
+    }
     if row.kind == RowKind::Tool {
         return tool_view(row, None);
     }
@@ -520,6 +523,7 @@ pub fn row_view(row: &Row) -> AnyView {
         .into_any();
     }
     let class = match row.kind {
+        RowKind::Activity => unreachable!("activity rows take the activity card path"),
         RowKind::Tool => unreachable!("tool rows take the disclosure path"),
         RowKind::ToolCall => "row row-action",
         RowKind::ToolResult => {
@@ -534,6 +538,7 @@ pub fn row_view(row: &Row) -> AnyView {
         RowKind::Note => "row row-note",
     };
     let icon = match row.kind {
+        RowKind::Activity => unreachable!("activity rows take the activity card path"),
         RowKind::Tool => unreachable!("tool rows take the disclosure path"),
         RowKind::ToolCall => "→",
         RowKind::ToolResult => {
@@ -641,6 +646,7 @@ mod tests {
             result: Some("no output".into()),
             error: None,
             change: None,
+            activity: None,
         };
         assert_eq!(tool_command("shell", &row), "dir /s /b *notes*");
         assert_eq!(tool_output(&row), Some(("no output".into(), false)));

@@ -220,6 +220,7 @@ mod tests {
             background: background.clone(),
             session_id: session_id.map(str::to_string),
             cancel: CancellationToken::new(),
+            transport: None,
         }
     }
 

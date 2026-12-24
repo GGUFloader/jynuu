@@ -503,6 +503,7 @@ mod tests {
             background: crate::background::BackgroundCommands::new(),
             session_id: session_id.map(str::to_string),
             cancel: CancellationToken::new(),
+            transport: None,
         }
     }
 

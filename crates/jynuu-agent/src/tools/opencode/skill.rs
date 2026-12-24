@@ -159,6 +159,7 @@ mod tests {
             background: crate::background::BackgroundCommands::new(),
             session_id: None,
             cancel: tokio_util::sync::CancellationToken::new(),
+            transport: None,
         }
     }
 

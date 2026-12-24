@@ -157,6 +157,7 @@ pub const TOOLS_NEW_SINCE_V2: &[&str] = &[
 #[derive(Clone)]
 pub struct ToolRegistry {    tools: BTreeMap<String, Arc<dyn Tool>>,
     active: HashSet<String>,
+    transport: Option<Arc<crate::transport::Transport>>,
     workspace: PathBuf,
     /// Documents the user named this turn. Refreshed by the run, because a
     /// registry outlives a turn.
@@ -201,6 +202,7 @@ impl ToolRegistry {
         Self {
             tools,
             active,
+            transport: None,
             workspace,
             handed_over: Vec::new(),
             focused_document: None,
@@ -245,6 +247,11 @@ impl ToolRegistry {
 
     pub fn set_model(&mut self, model: Option<Arc<dyn jynuu_llm::InferenceEngine>>) {
         self.model = model;
+    }
+
+    /// Give tools a live channel to the turn's window for step-by-step progress.
+    pub fn set_transport(&mut self, transport: Option<Arc<crate::transport::Transport>>) {
+        self.transport = transport;
     }
 
     /// The thinking level a tool's own model call should use. Set per turn, so
@@ -377,6 +384,7 @@ impl ToolRegistry {
             background: self.background.clone(),
             session_id: self.session_id.clone(),
             cancel: cancel.clone(),
+            transport: self.transport.clone(),
         };
         let mut args = args;
         if tool.requires_approval(&args)
@@ -879,6 +887,7 @@ mod tests {
             "merge_folder",
             "daily_report",
             "file_inventory",
+            "organize_files",
         ] {
             assert!(registry.get(name).is_some(), "{name} is not registered");
             let info = catalog

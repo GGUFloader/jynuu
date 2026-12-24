@@ -2,7 +2,7 @@
 
 ## Current State
 
-**Last Updated:** 2026-12-24
+**Last Updated:** 2026-12-25
 **Active Feature:** none (feat-bulk-organize, feat-project-organize done).
 
 Shipped state:
@@ -21,15 +21,10 @@ Shipped state:
 
 ### Bulk file organization for messy folders (2026-12-24, copy-based)
 
-- `crates/jynuu-agent/src/tools/organize.rs` `organize_files` (Folder,
-  ON_BY_DEFAULT_TOOLS, `requires_approval` false): copy-based, manifest-driven;
-  originals are never renamed, moved, deleted or modified; writes go to an
-  output folder (`organized` or `<folder>-organized`, or `output` arg).
-  `scan`/`build_manifest` keeps ids 1..=N, relative path, old_name, extension,
-  bytes, mtime and a ~100-token `jynuu_office::peek` excerpt; unreadable
-  binaries stay `named: true` and are never sent. Manifest is saved atomically
-  to `.jynuu/organize/manifest.json` after each batch and `merge_manifest`
-  resumes pending files. Naming batches of 40 (`ORGANIZE_NAME_BATCH`), fixed
+- `organize_files` (Folder, ON_BY_DEFAULT_TOOLS, no approval): copy-based to
+  `organized` (or `output`); originals never modified. Manifest
+  `.jynuu/organize/manifest.json` keeps ids, paths, names, sizes and ~100-token
+  excerpts; binaries are never sent; saved per batch and resumed. Naming batches of 40 (`ORGANIZE_NAME_BATCH`), fixed
   `NAMING_SYSTEM_PROMPT`, thinking off, temp 0.3; `parse_batch_reply` is
   all-or-nothing, one retry per failed batch; `accept_model_name` requires 2-5
   grounded words, else the original name is kept. Execution re-checks sources,
@@ -39,7 +34,23 @@ Shipped state:
   100, `ORGANIZE_NAME_BATCH` 40, `ORGANIZE_NAME_MAX_TOKENS` 24,
   `ORGANIZE_NAME_CONCURRENCY` 1. Harness `crates/jynuu-api/examples/messy500.rs`
   (`gen`/`snapshot`/`verify`). Superseded in-place approval design stays in
-  protocol/UI only.
+  protocol/UI only. 2026-12-24 fix: the presentation, document and spreadsheet
+  presets now offer `organize_files`; a request listing "spreadsheets,
+  documents, presentations" resolved to spreadsheet mode and lost the tool.
+  Test `every_office_mode_offers_bulk_organize`; core presets 9 passed, agent
+  registry 15 passed.
+
+### Live step-by-step organize progress (2026-12-25)
+
+- `ServerEvent::ToolProgress` (stage, done/total, line, kind, tail, tokens) via
+  `ToolContext.transport` (`ToolRegistry::set_transport` in `ws.rs`).
+  `organize.rs` inner calls run `chat_stream` via `chat_stream_reporting` (same
+  prompts/parsing) and stream scan stats, messy examples, batch start/end with
+  rename pairs and timing, retries, project/year decisions and copy/folder
+  progress. UI: `RowKind::Activity` + `components/activity.rs` live card (bar,
+  scrolling log, JSON tail, compact done card) under the step header, kept
+  after the tool result. Verified: agent --lib 1143, UI 101 passed, `ui/dist`
+  and desktop/server debug binaries rebuilt; Playwright WASM replay passed.
 
 ### Project-aware layout (2026-12-24)
 
@@ -102,33 +113,20 @@ Shipped state:
 
 ### Earlier sessions (condensed)
 
-- 2026-12-22: background jobs persisted (`<data_dir>/background/jobs.json`,
-  Running -> Interrupted on restart); paused run status (`RunResult.paused`,
-  `messages.paused` migration v4, amber `paused` tag); UI 87 passed.
+- 2026-12-22: background jobs persisted; paused run status (`RunResult.paused`,
+  `messages.paused` v4); UI 87 passed.
 - 2026-12-21: hidden output progress (`AgentOutputProgress`, 300 ms throttle,
   `WritingProgress` panel); agent 1108 passed.
-- 2026-12-20: CPU-only MoE planning fix; readable server errors
-  (`api.rs::error_message`, "What went wrong" panel); GUI-subsystem release +
-  `CREATE_NO_WINDOW`; installers rebuilt; tool rows as disclosures; reel and
-  pain short rendered.
-- 2026-12-19 and before: Linux scripts + WSL2 verification (fetch, mock
-  browser flow, SIGTERM exit 0); models-folder `\\?\` path fix; model menu
-  cancel/resume; summary compaction port; GGUF Loader -> Jynuu rebrand.
+- 2026-12-20: CPU-only MoE planning fix; readable server errors; GUI release;
+  tool rows as disclosures; reel and pain short rendered.
+- 2026-12-19 and before: Linux scripts + WSL2 checks; `\\?\` models path;
+  model menu cancel/resume; summary compaction; GGUF Loader -> Jynuu rebrand.
 
 ## What's Next
 
-- Real-model 500-file run done (`C:/jynuu-test-messy500/copy-v4`, Qwen4 35B,
-  full_access false, effort off): wall 306.6 s, 3 model calls, 0 approvals, 1
-  `organize_files` call, `completed: true`, `Final status: COMPLETE`; 254/254
-  readable files named in 13 batches, 246 binaries kept original names in 9
-  type folders; `verify` `ok: true` (500/500 originals intact, 500/500 copies
-  verified, 0 extras). Fixes from copy-v2 (timed out): `naming_max_tokens =
-  batch*24+64`, truncated replies retried with double allowance; organize
-  output + action prompt say not to list/read output or manifest after
-  success; `guard_undone_write` counts a real `organize_files` run as a write;
-  warm prefix test uses a dedicated empty workspace.
-- Real Linux desktop with Tauri deps: `./launch.sh desktop` and load the real
-  model; WSL verified scripts, fetch, Unix tests, server and browser only.
+- Real-model 500-file run done (`copy-v4`, Qwen4 35B): 306.6 s, 3 calls, 1
+  `organize_files` call; `verify` `ok: true` (500/500 originals intact).
+- Real Linux desktop with Tauri deps not run yet (WSL verified browser/server).
 - `Linux packages` workflow has not run on GitHub.
 - Retired tool modules `tools/{files,shell,code,replace}.rs` still compile but
   are unregistered; delete when nothing references `replace::apply_edit` /

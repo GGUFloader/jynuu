@@ -1022,6 +1022,103 @@ fn apply_batch_results(manifest: &mut Manifest, results: Vec<(usize, Option<Stri
     accepted
 }
 
+/// How many concrete old -> new rename pairs per batch are shown in the live feed.
+/// Keeps the card readable on screen while still showing constant real progress.
+const LIVE_RENAME_SAMPLES: usize = 12;
+
+fn clip_chars(text: &str, max_chars: usize) -> String {
+    let text = text.trim();
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let keep = max_chars.saturating_sub(1);
+    format!("{}\u{2026}", text.chars().take(keep).collect::<String>())
+}
+
+fn tail_chars(text: &str, max_chars: usize) -> String {
+    let count = text.chars().count();
+    if count <= max_chars {
+        return text.to_string();
+    }
+    text.chars().skip(count - max_chars).collect()
+}
+
+/// Emit one live activity line and stage/counter state to the window. No-op in
+/// tests and callers that did not pass a transport.
+fn emit_progress(
+    ctx: &ToolContext,
+    stage: &str,
+    done: usize,
+    total: usize,
+    line: impl Into<String>,
+    kind: &str,
+) {
+    if let Some(transport) = &ctx.transport {
+        transport.tool_progress(
+            "organize_files",
+            stage,
+            done,
+            total,
+            line.into(),
+            Some(kind),
+            None,
+            None,
+        );
+    }
+}
+
+/// Run an inner model call as a stream so the live activity card shows tokens
+/// arriving and, for naming batches, advances the progress bar as each JSON
+/// item's `id` is written. Returns `(full_text, truncated)`.
+async fn chat_stream_reporting(
+    model: &Arc<dyn InferenceEngine>,
+    ctx: &ToolContext,
+    request: ChatRequest,
+    stage: &str,
+    done_base: usize,
+    total: usize,
+) -> Result<(String, bool), String> {
+    let buffer = std::sync::Mutex::new(String::new());
+    let tokens = std::sync::atomic::AtomicUsize::new(0);
+    let transport = ctx.transport.clone();
+    let stage_name = stage.to_string();
+    let sink = |chunk: jynuu_llm::StreamChunk| {
+        if let jynuu_llm::StreamChunk::Token(token) = chunk {
+            let count = tokens.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            let mut guard = buffer.lock().unwrap_or_else(|p| p.into_inner());
+            guard.push_str(&token);
+            if let Some(transport) = &transport {
+                let live_done = if total > 0 {
+                    (done_base + guard.matches("\"id\"").count()).min(total)
+                } else {
+                    done_base
+                };
+                transport.tool_stream_progress("organize_files", &stage_name, live_done, total, &guard, count);
+            }
+        }
+    };
+    let stats = model
+        .chat_stream(request, &sink, &ctx.cancel)
+        .await
+        .map_err(|err| err.to_string())?;
+    let full = buffer.into_inner().unwrap_or_else(|p| p.into_inner());
+    let count = tokens.load(std::sync::atomic::Ordering::Relaxed);
+    if let Some(transport) = &ctx.transport {
+        let max_tail = jynuu_core::config::OUTPUT_PROGRESS_TAIL_CHARS;
+        transport.tool_progress(
+            "organize_files",
+            stage,
+            done_base,
+            total,
+            String::new(),
+            None,
+            Some(tail_chars(&full, max_tail)),
+            Some(count),
+        );
+    }
+    Ok((full, stats.truncated))
+}
+
 /// Output-token allowance for one naming request: `ORGANIZE_NAME_MAX_TOKENS`
 /// per file plus a fixed wrapper for the JSON envelope.
 fn naming_max_tokens(batch_len: usize) -> usize {
@@ -1035,6 +1132,9 @@ async fn name_batch(
     ctx: &ToolContext,
     batch: &[ManifestFile],
     max_tokens: usize,
+    stage: &str,
+    named_so_far: usize,
+    total_files: usize,
 ) -> Result<Vec<(usize, Option<String>)>, String> {
     let mut request = ChatRequest::new(
         Purpose::Chat,
@@ -1048,13 +1148,21 @@ async fn name_batch(
     .with_max_tokens(max_tokens)
     .with_cancel(&ctx.cancel);
     request.sampling = Sampling { temperature: 0.3, presence_penalty: 0.0, ..Sampling::agent() };
-    let reply = model.chat(request).await.map_err(|err| err.to_string())?;
-    if reply.stats.truncated {
+    let (text, truncated) = chat_stream_reporting(
+        model,
+        ctx,
+        request,
+        stage,
+        named_so_far,
+        total_files,
+    )
+    .await?;
+    if truncated {
         return Err(format!(
             "reply hit the {max_tokens}-token ceiling before the JSON was complete"
         ));
     }
-    parse_batch_reply(&reply.text, batch)
+    parse_batch_reply(&text, batch)
 }
 
 fn folder_hint(content: &str) -> String {
@@ -1160,9 +1268,9 @@ async fn model_folders(ctx: &ToolContext, manifest: &Manifest) -> FolderOutcome 
     .with_max_tokens((listed.len() * 6 + 64).min(6_144))
     .with_cancel(&ctx.cancel);
     request.sampling = Sampling { temperature: 0.2, presence_penalty: 0.0, ..Sampling::agent() };
-    match model.chat(request).await {
-        Ok(reply) => {
-            let map = parse_folder_plan(&reply.text, &listed);
+    match chat_stream_reporting(&model, ctx, request, "Choosing topic folders", 0, 0).await {
+        Ok((text, _)) => {
+            let map = parse_folder_plan(&text, &listed);
             if map.is_empty() {
                 FolderOutcome::Failed("the reply held no usable folder plan".to_string())
             } else {
@@ -1376,8 +1484,8 @@ async fn model_projects(ctx: &ToolContext, manifest: &Manifest) -> ProjectOutcom
     .with_max_tokens((listed.len() * 8 + 64).min(6_144))
     .with_cancel(&ctx.cancel);
     request.sampling = Sampling { temperature: 0.2, presence_penalty: 0.0, ..Sampling::agent() };
-    match model.chat(request).await {
-        Ok(reply) => match parse_project_plan(&reply.text, &listed) {
+    match chat_stream_reporting(&model, ctx, request, "Grouping into projects & years", 0, 0).await {
+        Ok((text, _)) => match parse_project_plan(&text, &listed) {
             Ok(plan) => ProjectOutcome::Plan(plan),
             Err(err) => ProjectOutcome::Failed(err),
         },
@@ -1410,9 +1518,11 @@ async fn run_naming(
     }
     let batches = split_batches(&manifest.files, batch_size);
     let total = batches.len();
-    let pending: Vec<Vec<usize>> = batches
+    let pending: Vec<(usize, Vec<usize>)> = batches
         .into_iter()
-        .filter(|ids| {
+        .enumerate()
+        .map(|(index, ids)| (index + 1, ids))
+        .filter(|(_, ids)| {
             ids.iter().any(|id| {
                 manifest
                     .files
@@ -1426,14 +1536,25 @@ async fn run_naming(
     if pending.is_empty() {
         return Ok(NamingReport { batches_total: total, requests_sent: 0, batches_failed: 0, notes });
     }
+    let batch_total = pending.len();
+    let all_files = manifest.files.len();
+    let named_now = |manifest: &Manifest| manifest.files.iter().filter(|file| file.named).count();
     let Some(model) = ctx.model.clone() else {
         let readable = manifest.files.iter().filter(|file| !file.content.trim().is_empty()).count();
         notes.push(format!("no model attached: {readable} file(s) copied with their original names"));
+        emit_progress(
+            ctx,
+            "Naming files",
+            named_now(manifest),
+            all_files,
+            format!("No model attached: {readable} readable file(s) keep their original names"),
+            "warn",
+        );
         return Ok(NamingReport { batches_total: total, requests_sent: 0, batches_failed: 0, notes });
     };
     let mut called = 0usize;
     let mut failed = 0usize;
-    for ids in pending {
+    for (position, (batch_no, ids)) in pending.into_iter().enumerate() {
         if ctx.cancel.is_cancelled() {
             return Err(ToolError::Cancelled);
         }
@@ -1445,13 +1566,33 @@ async fn run_naming(
         if batch.is_empty() {
             continue;
         }
+        let stage = format!("Naming batch {batch_no} of {batch_total}");
+        let sample_old = batch
+            .iter()
+            .take(2)
+            .map(|file| clip_chars(&file.old_name, 32))
+            .collect::<Vec<_>>()
+            .join(", ");
+        emit_progress(
+            ctx,
+            &stage,
+            named_now(manifest),
+            all_files,
+            format!(
+                "Batch {} of {batch_total} — reading {} file excerpts and asking the model to name them (e.g. {sample_old})",
+                position + 1,
+                batch.len(),
+            ),
+            "step",
+        );
+        let batch_started = std::time::Instant::now();
         let mut outcome = Err(String::new());
         // The retry gets double the output allowance: a reply that was cut off
         // mid-JSON is the one failure more room can fix.
         let mut allowance = naming_max_tokens(batch.len());
-        for _attempt in 0..2 {
+        for attempt in 0..2 {
             called += 1;
-            match name_batch(&model, ctx, &batch, allowance).await {
+            match name_batch(&model, ctx, &batch, allowance, &stage, named_now(manifest), all_files).await {
                 Ok(results) => {
                     apply_batch_results(manifest, results);
                     let _ = save_manifest(workspace, manifest);
@@ -1459,18 +1600,73 @@ async fn run_naming(
                     break;
                 }
                 Err(err) => {
+                    if attempt == 0 {
+                        emit_progress(
+                            ctx,
+                            &stage,
+                            named_now(manifest),
+                            all_files,
+                            format!("First attempt for this batch was unusable ({err}); retrying once with double the token budget"),
+                            "warn",
+                        );
+                    }
                     outcome = Err(err);
                     allowance = allowance.saturating_mul(2);
                 }
             }
         }
-        if let Err(err) = outcome {
-            failed += 1;
-            let first = ids.first().copied().unwrap_or(0);
-            let last = ids.last().copied().unwrap_or(0);
-            notes.push(format!(
-                "batch of ids {first}-{last} failed twice ({err}); those files keep their original names"
-            ));
+        match &outcome {
+            Ok(()) => {
+                let mut examples: Vec<String> = Vec::new();
+                let mut kept = 0usize;
+                let mut renamed = 0usize;
+                for item in &batch {
+                    let Some(after) = manifest.files.iter().find(|file| file.id == item.id) else { continue };
+                    match &after.new_name {
+                        Some(stem) => {
+                            renamed += 1;
+                            if examples.len() < LIVE_RENAME_SAMPLES {
+                                examples.push(format!(
+                                    "{}  ->  {}",
+                                    clip_chars(&item.old_name, 38),
+                                    clip_chars(&format!("{stem}{}", after.extension), 52)
+                                ));
+                            }
+                        }
+                        None => kept += 1,
+                    }
+                }
+                emit_progress(
+                    ctx,
+                    &stage,
+                    named_now(manifest),
+                    all_files,
+                    format!(
+                        "Batch {batch_no}/{batch_total} done in {:.1}s: {renamed} renamed, {kept} kept original name",
+                        batch_started.elapsed().as_secs_f64()
+                    ),
+                    "step",
+                );
+                for pair in examples {
+                    emit_progress(ctx, &stage, named_now(manifest), all_files, pair, "rename");
+                }
+            }
+            Err(err) => {
+                failed += 1;
+                let first = ids.first().copied().unwrap_or(0);
+                let last = ids.last().copied().unwrap_or(0);
+                notes.push(format!(
+                    "batch of ids {first}-{last} failed twice ({err}); those files keep their original names"
+                ));
+                emit_progress(
+                    ctx,
+                    &stage,
+                    named_now(manifest),
+                    all_files,
+                    format!("Batch {batch_no}/{batch_total} failed twice ({err}) — keeping original names for {} files", batch.len()),
+                    "warn",
+                );
+            }
         }
     }
     Ok(NamingReport { batches_total: total, requests_sent: called, batches_failed: failed, notes })
@@ -2127,6 +2323,14 @@ impl Tool for OrganizeFiles {
             return Err(ToolError::Cancelled);
         }
 
+        emit_progress(
+            ctx,
+            "Scanning folder",
+            0,
+            0,
+            format!("Scanning {raw_path} — reading file metadata and short content peeks (originals are never touched)"),
+            "step",
+        );
         let scan = scan(&ctx.workspace, &args, Some(&output))?;
         if scan.files.is_empty() {
             return Ok(ToolOutput::text(
@@ -2148,6 +2352,38 @@ impl Tool for OrganizeFiles {
         let fresh = build_manifest(&scan);
         let mut manifest = merge_manifest(fresh, load_manifest(&ctx.workspace));
         let _ = save_manifest(&ctx.workspace, &mut manifest);
+        let total_files = manifest.files.len();
+        {
+            let readable = manifest.files.iter().filter(|file| !file.content.trim().is_empty()).count();
+            let messy_examples: Vec<String> = manifest
+                .files
+                .iter()
+                .filter(|file| !file.content.trim().is_empty() && file.new_name.is_none())
+                .take(3)
+                .map(|file| clip_chars(&file.old_name, 34))
+                .collect();
+            emit_progress(
+                ctx,
+                "Scanning folder",
+                1,
+                1,
+                format!(
+                    "Found {total_files} files: {readable} have readable text to name from, {} binary/media files keep original names",
+                    total_files - readable
+                ),
+                "info",
+            );
+            if !messy_examples.is_empty() {
+                emit_progress(
+                    ctx,
+                    "Scanning folder",
+                    1,
+                    1,
+                    format!("Messy names we need to fix, e.g.: {}", messy_examples.join("   |   ")),
+                    "info",
+                );
+            }
+        }
         if ctx.cancel.is_cancelled() {
             return Err(ToolError::Cancelled);
         }
@@ -2156,13 +2392,28 @@ impl Tool for OrganizeFiles {
         let mut folders: HashMap<usize, String> = HashMap::new();
         let mut project_plan = ProjectPlan::default();
         if ops.folders && group_by == GroupBy::Content {
+            emit_progress(ctx, "Choosing topic folders", 0, 0, "Choosing topic folders from file contents with the model…", "step");
             match model_folders(ctx, &manifest).await {
-                FolderOutcome::Plan(map) => folders = map,
+                FolderOutcome::Plan(map) => {
+                    let mut names: Vec<String> = map.values().cloned().collect::<HashSet<_>>().into_iter().collect();
+                    names.sort();
+                    emit_progress(
+                        ctx,
+                        "Choosing topic folders",
+                        names.len(),
+                        names.len(),
+                        format!("Model chose {} topic folders: {}", names.len(), names.join(", ")),
+                        "info",
+                    );
+                    folders = map;
+                }
                 FolderOutcome::Unavailable => {
-                    notes.push("no model attached: grouped by file type instead of topic".to_string())
+                    notes.push("no model attached: grouped by file type instead of topic".to_string());
+                    emit_progress(ctx, "Choosing topic folders", 0, 0, "No model attached: grouping by file type instead", "warn");
                 }
                 FolderOutcome::Failed(err) => {
-                    notes.push(format!("topic grouping failed ({err}); grouped by file type"))
+                    notes.push(format!("topic grouping failed ({err}); grouped by file type"));
+                    emit_progress(ctx, "Choosing topic folders", 0, 0, format!("Topic grouping failed ({err}); using file types"), "warn");
                 }
             }
         }
@@ -2182,13 +2433,73 @@ impl Tool for OrganizeFiles {
         // The model decides projects and years from the final filenames only,
         // so this call runs after naming has settled every name.
         if ops.folders && group_by == GroupBy::Project {
+            emit_progress(
+                ctx,
+                "Grouping into projects & years",
+                0,
+                0,
+                format!("Asking the model to group {total_files} final filenames into projects, years and General"),
+                "step",
+            );
             match model_projects(ctx, &manifest).await {
-                ProjectOutcome::Plan(plan) => project_plan = plan,
+                ProjectOutcome::Plan(plan) => {
+                    let mut proj_counts: BTreeMap<String, usize> = BTreeMap::new();
+                    for name in plan.projects.values() {
+                        *proj_counts.entry(name.clone()).or_insert(0) += 1;
+                    }
+                    let mut year_counts: BTreeMap<String, usize> = BTreeMap::new();
+                    for year in plan.years.values() {
+                        *year_counts.entry(year.clone()).or_insert(0) += 1;
+                    }
+                    let general = manifest
+                        .files
+                        .iter()
+                        .filter(|file| !plan.projects.contains_key(&file.id) && !plan.years.contains_key(&file.id))
+                        .count();
+                    emit_progress(
+                        ctx,
+                        "Grouping into projects & years",
+                        proj_counts.len() + year_counts.len(),
+                        proj_counts.len() + year_counts.len(),
+                        format!(
+                            "Model decided {} projects and {} year folders; {} files belong to General",
+                            proj_counts.len(),
+                            year_counts.len(),
+                            general
+                        ),
+                        "step",
+                    );
+                    let mut projects_sorted: Vec<(&String, &usize)> = proj_counts.iter().collect();
+                    projects_sorted.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+                    for (name, count) in projects_sorted {
+                        emit_progress(
+                            ctx,
+                            "Grouping into projects & years",
+                            proj_counts.len() + year_counts.len(),
+                            proj_counts.len() + year_counts.len(),
+                            format!("Project \"{name}\": {count} files -> Projects/{name}/<FORMAT>/"),
+                            "info",
+                        );
+                    }
+                    for (year, count) in &year_counts {
+                        emit_progress(
+                            ctx,
+                            "Grouping into projects & years",
+                            proj_counts.len() + year_counts.len(),
+                            proj_counts.len() + year_counts.len(),
+                            format!("Year {year}: {count} files -> By Year/{year}/<FORMAT>/"),
+                            "info",
+                        );
+                    }
+                    project_plan = plan;
+                }
                 ProjectOutcome::Unavailable => {
-                    notes.push("no model attached: no project or year folders were created; every file goes to General by extension".to_string())
+                    notes.push("no model attached: no project or year folders were created; every file goes to General by extension".to_string());
+                    emit_progress(ctx, "Grouping into projects & years", 0, 0, "No model attached: placing everything in General by format", "warn");
                 }
                 ProjectOutcome::Failed(err) => {
-                    notes.push(format!("project and year grouping failed ({err}); every file goes to General by extension"))
+                    notes.push(format!("project and year grouping failed ({err}); every file goes to General by extension"));
+                    emit_progress(ctx, "Grouping into projects & years", 0, 0, format!("Grouping failed ({err}); placing files in General by format"), "warn");
                 }
             }
         }
@@ -2200,6 +2511,14 @@ impl Tool for OrganizeFiles {
         let preview = preview_text(&plan, &manifest, &output_rel);
 
         if dry_run {
+            emit_progress(
+                ctx,
+                "Dry run preview ready",
+                plan.len(),
+                plan.len(),
+                format!("Dry run: {named_count} of {} files would get new names. Nothing was copied.", plan.len()),
+                "step",
+            );
             return Ok(ToolOutput::text(
                 format!(
                     "Preview only (nothing copied): {} file(s) -> {output_rel}; {named_count} renamed by the model, {} keep their original names.",
@@ -2225,8 +2544,21 @@ impl Tool for OrganizeFiles {
         let mut failed: Vec<String> = Vec::new();
         let mut folders_created: HashSet<String> = HashSet::new();
         let mut cancelled = false;
+        let copy_total = plan.len();
+        emit_progress(
+            ctx,
+            "Placing & verifying copies",
+            0,
+            copy_total,
+            format!(
+                "Layout planned — placing {copy_total} verified copies into {output_rel} ({named_count} with new names). Originals stay untouched."
+            ),
+            "step",
+        );
+        let mut seen_copy_dirs: HashSet<String> = HashSet::new();
+        let mut last_copy_emit = std::time::Instant::now() - std::time::Duration::from_millis(500);
 
-        for item in &plan {
+        for (copy_index, item) in plan.iter().enumerate() {
             if ctx.cancel.is_cancelled() {
                 cancelled = true;
                 break;
@@ -2299,7 +2631,53 @@ impl Tool for OrganizeFiles {
                     if verified {
                         let mut copied = item.clone();
                         copied.to_rel = rel_slash(&destination, &ctx.workspace);
+                        let copy_line = format!(
+                            "{}  ->  {}",
+                            clip_chars(
+                                Path::new(&item.from_rel)
+                                    .file_name()
+                                    .map(|name| name.to_string_lossy().to_string())
+                                    .unwrap_or_else(|| item.from_rel.clone())
+                                    .as_str(),
+                                40,
+                            ),
+                            clip_chars(&copied.to_rel, 78)
+                        );
+                        let new_folder = Path::new(&copied.to_rel)
+                            .parent()
+                            .and_then(|parent| {
+                                let key = rel_slash(parent, &ctx.workspace);
+                                if seen_copy_dirs.insert(key.clone()) {
+                                    Some(format!("New folder: {key}/"))
+                                } else {
+                                    None
+                                }
+                            });
+                        let count_now = done.len() + 1;
                         done.push(copied);
+                        let due = last_copy_emit.elapsed().as_millis() >= 140
+                            || copy_index + 1 == copy_total;
+                        if let Some(folder_line) = new_folder {
+                            emit_progress(
+                                ctx,
+                                "Placing & verifying copies",
+                                count_now,
+                                copy_total,
+                                folder_line,
+                                "info",
+                            );
+                            last_copy_emit = std::time::Instant::now();
+                        } else if due {
+                            emit_progress(
+                                ctx,
+                                "Placing & verifying copies",
+                                count_now,
+                                copy_total,
+                                copy_line,
+                                "copy",
+                            );
+                            last_copy_emit = std::time::Instant::now();
+                        }
                     } else {
                         let _ = std::fs::remove_file(&destination);
                         failed.push(format!("{}: copy verification failed (content differs); copy removed", item.from_rel));
@@ -2386,6 +2764,20 @@ impl Tool for OrganizeFiles {
                 "\nNaming conflicts resolved with a numeric suffix: {naming_conflicts}\n"
             ));
         }
+        emit_progress(
+            ctx,
+            "Placing & verifying copies",
+            done.len(),
+            copy_total,
+            format!(
+                "{} in {:.1}s: {} copies verified ({copied_named} new names, {copied_kept} original names), {} failed.",
+                if cancelled { "Stopped early" } else { "Done" },
+                started.elapsed().as_secs_f64(),
+                done.len(),
+                failed.len(),
+            ),
+            "step",
+        );
         content.push_str(&format!(
             "\nPreview (first {}):\n{}{}",
             ORGANIZE_PREVIEW_ROWS.min(done.len()),
@@ -2425,6 +2817,7 @@ mod tests {
             background: crate::background::BackgroundCommands::new(),
             session_id: None,
             cancel: tokio_util::sync::CancellationToken::new(),
+            transport: None,
         }
     }
 
@@ -2511,11 +2904,15 @@ mod tests {
 
         async fn chat_stream(
             &self,
-            _request: ChatRequest,
-            _sink: jynuu_llm::ChunkSink<'_>,
+            request: ChatRequest,
+            sink: jynuu_llm::ChunkSink<'_>,
             _cancel: &tokio_util::sync::CancellationToken,
         ) -> jynuu_core::Result<jynuu_llm::ChatStats> {
-            unimplemented!("organize_files names in batches through chat")
+            let reply = self.chat(request).await?;
+            for word in reply.text.split_inclusive(' ') {
+                sink(jynuu_llm::StreamChunk::Token(word.to_string()));
+            }
+            Ok(reply.stats)
         }
 
         async fn unload(&self) -> jynuu_core::Result<()> {
@@ -2729,6 +3126,49 @@ mod tests {
         assert_eq!(map.len(), 2, "illegal names and out-of-range numbers are dropped: {map:?}");
         assert!(parse_folder_plan("no json here", &listed).is_empty());
         assert!(parse_folder_plan(r#"{"folders":[{"name":"Invoices","files":[]}]}"#, &listed).is_empty());
+    }
+
+    #[tokio::test]
+    async fn live_tool_progress_reports_scan_batches_renames_and_copies() {
+        let root = fixture();
+        std::fs::write(root.join("untitled (1).md"), "# Quarterly Budget Review\n\nNumbers for Q3.\n").unwrap();
+        std::fs::write(root.join("agenda_backup_v2.txt"), "Quarterly Budget Review agenda notes for the client meeting.").unwrap();
+        let engine = NamingEngine::new(reply_from_content);
+        let sink = crate::transport::CollectingSink::new();
+        let transport = Arc::new(crate::transport::Transport::new(sink.clone()));
+        let ctx = ToolContext {
+            transport: Some(transport),
+            ..ctx_with_model(&root, engine)
+        };
+        OrganizeFiles
+            .execute(&ctx, json!({"path": ".", "batch_size": 1}))
+            .await
+            .unwrap();
+        let events = sink.take();
+        let stages: Vec<String> = events
+            .iter()
+            .filter_map(|e| match e {
+                jynuu_protocol::ServerEvent::ToolProgress { stage, .. } => Some(stage.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(stages.iter().any(|s| s == "Scanning folder"), "{stages:?}");
+        assert!(stages.iter().any(|s| s == "Naming batch 1 of 2"), "{stages:?}");
+        assert!(stages.iter().any(|s| s == "Naming batch 2 of 2"), "{stages:?}");
+        assert!(stages.iter().any(|s| s == "Placing & verifying copies"), "{stages:?}");
+        let lines: Vec<String> = events
+            .iter()
+            .filter_map(|e| match e {
+                jynuu_protocol::ServerEvent::ToolProgress { kind: Some(k), line, .. } => Some(format!("{k}:{line}")),
+                _ => None,
+            })
+            .collect();
+        assert!(lines.iter().any(|l| l.starts_with("rename:") && l.contains("Quarterly Budget Review.md")), "{lines:?}");
+        assert!(lines.iter().any(|l| l.starts_with("copy:")), "{lines:?}");
+        assert!(events.iter().any(|e| matches!(
+            e,
+            jynuu_protocol::ServerEvent::ToolProgress { tail: Some(t), .. } if t.contains("new_name")
+        )));
     }
 
     #[tokio::test]

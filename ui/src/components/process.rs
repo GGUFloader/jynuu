@@ -33,6 +33,11 @@ pub struct HeadDetail {
 
 #[derive(Clone, Debug)]
 pub enum Item {
+    Activity {
+        key: String,
+        id: u64,
+        row: Option<Row>,
+    },
     Head {
         key: String,
         step: Option<usize>,
@@ -68,7 +73,8 @@ pub enum Item {
 impl Item {
     fn key(&self) -> String {
         match self {
-            Item::Head { key, .. }
+            Item::Activity { key, .. }
+            | Item::Head { key, .. }
             | Item::Thought { key, .. }
             | Item::Row { key, .. }
             | Item::Text { key, .. } => key.clone(),
@@ -154,6 +160,14 @@ pub fn items(plan: Option<&Plan>, stream: &[StreamEntry], live: bool) -> Vec<Ite
                 thought: (!live).then(|| thought.clone()),
             }),
             Entry::Row(row) => {
+                if row.kind == RowKind::Activity {
+                    out.push(Item::Activity {
+                        key: format!("act{}", entry.id),
+                        id: entry.id,
+                        row: (!live).then(|| row.clone()),
+                    });
+                    continue;
+                }
                 match row.kind {
                     RowKind::Tool => {
                         last_tool = Some((row.content.trim().to_string(), row.detail.clone()));
@@ -272,6 +286,16 @@ fn head_class(status: Option<StepStatus>) -> &'static str {
 
 fn item_view(item: Item) -> AnyView {
     match item {
+        Item::Activity { id, row, .. } => match row {
+            Some(row) => view! {
+                <div class="proc-row act-proc-row"><crate::components::activity::ActivityCard row=row /></div>
+            }
+            .into_any(),
+            None => view! {
+                <div class="proc-row act-proc-row"><crate::components::activity::LiveActivity id=id /></div>
+            }
+            .into_any(),
+        },
         Item::Head { step, title, status, detail, tool, .. } => {
             if let Some(row) = tool {
                 let meta = HeadMeta {
@@ -377,6 +401,50 @@ mod tests {
     use super::*;
     use crate::store::{RowKind, TextPart};
 
+    #[test]
+    fn activity_feed_sits_under_its_step_without_merging_into_the_tool_disclosure() {
+        let mut activity_row = Row {
+            kind: RowKind::Activity,
+            content: "Naming batch 1 of 2".into(),
+            detail: None,
+            tool: Some("organize_files".into()),
+            success: None,
+            step: Some(1),
+            document: None,
+            args: None,
+            result: None,
+            error: None,
+            change: None,
+            activity: None,
+        };
+        activity_row.activity = Some(crate::store::ActivityFeed {
+            stage: "Naming batch 1 of 2".into(),
+            ..crate::store::ActivityFeed::default()
+        });
+        let tool_row = Row {
+            kind: RowKind::Tool,
+            content: "Organize folder".into(),
+            detail: None,
+            tool: Some("organize_files".into()),
+            success: None,
+            step: Some(1),
+            document: None,
+            args: None,
+            result: None,
+            error: None,
+            change: None,
+            activity: None,
+        };
+        let stream = vec![
+            StreamEntry { id: 1, entry: Entry::Row(tool_row) },
+            StreamEntry { id: 2, entry: Entry::Row(activity_row) },
+        ];
+        let built = items(None, &stream, true);
+        assert_eq!(built.len(), 2, "{:?}", built.len());
+        assert!(matches!(built[0], Item::Head { step: Some(1), .. }));
+        assert!(matches!(built[1], Item::Activity { id: 2, .. }));
+    }
+
     /// Assistant text is a part in the stream, not a new step: it must not
     /// open a "Planning" header after the last tool row.
     #[test]
@@ -396,6 +464,7 @@ mod tests {
                     result: None,
                     error: None,
                     change: None,
+                    activity: None,
                 }),
             },
             StreamEntry {
@@ -437,6 +506,7 @@ mod tests {
                     result: None,
                     error: None,
                     change: None,
+                    activity: None,
                 }),
             },
             StreamEntry {
@@ -453,6 +523,7 @@ mod tests {
                     result: None,
                     error: None,
                     change: None,
+                    activity: None,
                 }),
             },
         ];
@@ -489,6 +560,7 @@ mod tests {
                 result: Some("file1.txt".into()),
                 error: None,
                 change: None,
+                activity: None,
             }),
         }];
         let built = items(Some(&plan), &stream, false);

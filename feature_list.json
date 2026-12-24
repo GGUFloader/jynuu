@@ -771,7 +771,7 @@
     "feat-model-lifecycle"
    ],
    "status": "done",
-   "evidence": "organize tests 24 passed; real Qwen4 35B run copy-v4: 306.6 s, 0 approvals, 1 organize_files call, COMPLETE; verify ok: 500/500 originals intact, 500/500 copies."
+   "evidence": "organize tests 29 passed; agent --lib 1143, UI 101 passed; real Qwen4 35B run copy-v4 306.6 s, 1 organize_files call, 500/500 originals intact. Live ToolProgress streaming of scan, naming batches/renames/JSON tail, project grouping and copies verified via Playwright WASM replay; desktop rebuilt 2026-12-25."
   },
   {
    "id": "feat-project-organize",

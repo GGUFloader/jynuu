@@ -802,6 +802,7 @@ mod tests {
             background: crate::background::BackgroundCommands::new(),
             session_id: Some("ses_1".to_string()),
             cancel: tokio_util::sync::CancellationToken::new(),
+            transport: None,
         }
     }
 

@@ -543,6 +543,7 @@ mod tests {
             background: crate::background::BackgroundCommands::new(),
             session_id: Some("ses_websearch_test".to_string()),
             cancel: tokio_util::sync::CancellationToken::new(),
+            transport: None,
         }
     }
 

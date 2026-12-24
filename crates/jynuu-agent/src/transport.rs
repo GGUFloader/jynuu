@@ -103,6 +103,8 @@ pub struct Transport {
     /// Hidden output progress for the open call: tokens and characters counted
     /// per call and emitted on a throttle.
     progress: Arc<std::sync::Mutex<OutputProgress>>,
+    /// Last throttled tool-internal stream tail: (stage, text, when).
+    progress_tail: Arc<std::sync::Mutex<(String, String, std::time::Instant)>>,
 }
 
 #[derive(Clone, Debug)]
@@ -154,6 +156,11 @@ impl Transport {
             checkpoint_revision: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             boundary: Arc::new(std::sync::Mutex::new(None)),
             progress: Arc::new(std::sync::Mutex::new(OutputProgress::default())),
+            progress_tail: Arc::new(std::sync::Mutex::new((
+                String::new(),
+                String::new(),
+                std::time::Instant::now(),
+            ))),
         }
     }
 
@@ -440,6 +447,81 @@ impl Transport {
         });
     }
 
+    /// Emit a live activity update from inside a tool call (immediate).
+    pub fn tool_progress(
+        &self,
+        tool: &str,
+        stage: &str,
+        done: usize,
+        total: usize,
+        line: impl Into<String>,
+        kind: Option<&str>,
+        tail: Option<String>,
+        tokens: Option<usize>,
+    ) {
+        if let Some(text) = &tail {
+            let mut guard = self
+                .progress_tail
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.0 = stage.to_string();
+            guard.1 = text.clone();
+            guard.2 = std::time::Instant::now();
+        }
+        self.emit(ServerEvent::ToolProgress {
+            step: self.current_step(),
+            tool: tool.to_string(),
+            stage: stage.to_string(),
+            done,
+            total,
+            line: line.into(),
+            kind: kind.map(str::to_string),
+            tail,
+            tokens,
+        });
+    }
+
+    /// Emit a throttled live tail for tokens streaming from a model call inside
+    /// a tool. A new stage (e.g. the next naming batch) always emits at once.
+    pub fn tool_stream_progress(
+        &self,
+        tool: &str,
+        stage: &str,
+        done: usize,
+        total: usize,
+        text: &str,
+        tokens: usize,
+    ) {
+        let now = std::time::Instant::now();
+        {
+            let mut guard = self
+                .progress_tail
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let interval = std::time::Duration::from_millis(
+                jynuu_core::config::OUTPUT_PROGRESS_INTERVAL_MS,
+            );
+            if guard.0 == stage && now.duration_since(guard.2) < interval {
+                return;
+            }
+            guard.0 = stage.to_string();
+            guard.1 = text.to_string();
+            guard.2 = now;
+        }
+        let tail = tail_chars(text, jynuu_core::config::OUTPUT_PROGRESS_TAIL_CHARS);
+        self.emit(ServerEvent::ToolProgress {
+            step: self.current_step(),
+            tool: tool.to_string(),
+            stage: stage.to_string(),
+            done,
+            total,
+            line: String::new(),
+            kind: None,
+            tail: Some(tail),
+            tokens: Some(tokens),
+        });
+    }
+
     pub fn tool_result(
         &self,
         content: impl Into<String>,
@@ -615,6 +697,14 @@ fn strip_routing_tag(text: &str) -> Option<&str> {
 ///
 /// The tail is what a reader watching a long write looks at - the lines that
 /// just arrived - so it is the end that is kept, never the beginning.
+fn tail_chars(text: &str, max: usize) -> String {
+    let count = text.chars().count();
+    if count <= max {
+        return text.to_string();
+    }
+    text.chars().skip(count - max).collect()
+}
+
 fn keep_tail(text: &mut String, max: usize) {
     let count = text.chars().count();
     if count <= max {

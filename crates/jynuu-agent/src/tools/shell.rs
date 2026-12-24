@@ -1632,6 +1632,7 @@ mod tests {
             background: BackgroundCommands::new(),
             session_id: None,
             cancel,
+            transport: None,
         }
     }
 

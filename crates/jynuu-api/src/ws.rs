@@ -716,6 +716,7 @@ async fn run_turn(
             registry.apply_requested(requested);
         }
         registry.set_model(Some(engine.clone()));
+        registry.set_transport(Some(transport.clone()));
         registry.set_reasoning_effort(reasoning_effort);
         registry.set_handed_over(documents.clone());
         registry.set_focused_document(focus);
@@ -990,8 +991,10 @@ struct SocketGate {
 /// the same reason. Nothing about a resumed task is more permissive than the
 /// turn that created it.
 async fn task_executor(state: &Arc<AppState>) -> Arc<dyn jynuu_agent::task::JobExecutor> {
-    let registry = Arc::new(state.registry.read().await.clone());
     let transport = Arc::new(Transport::new(Arc::new(HubSink { hub: state.hub.clone() })));
+    let mut registry = state.registry.read().await.clone();
+    registry.set_transport(Some(transport.clone()));
+    let registry = Arc::new(registry);
     let gate: Arc<dyn ApprovalGate> = if state.hub.has_sockets() {
         Arc::new(SocketGate { hub: state.hub.clone(), transport: transport.clone() })
     } else {

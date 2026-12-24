@@ -79,6 +79,11 @@ pub struct ToolContext {
     /// the jobs it started.
     pub session_id: Option<String>,
     pub cancel: CancellationToken,
+    /// The turn's event transport, when the tool is running inside a turn.
+    /// Long multi-stage tools use it to stream their steps live so a single
+    /// tool call does not leave the window silent for minutes. `None` in unit
+    /// tests and standalone tool calls.
+    pub transport: Option<Arc<crate::transport::Transport>>,
 }
 
 /// The line range one `read` call actually returned, so the loop's read

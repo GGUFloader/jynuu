@@ -1519,6 +1519,7 @@ mod tests {
             background: BackgroundCommands::new(),
             session_id: Some("ses_shell_test".to_string()),
             cancel: CancellationToken::new(),
+            transport: None,
         }
     }
 
