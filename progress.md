@@ -85,6 +85,21 @@ Shipped state:
   transcripts read cleanly too. Tests: UI 95 passed, `jynuu-agent --lib` 1142
   passed; desktop rebuilt and restarted.
 
+### Tool rows like an editor's timeline (2026-12-24)
+
+- Protocol `FileChange { path, added, removed, diff }`; `ProgressToolResult`
+  carries it when a call wrote/edited a file (orchestrator + task manager).
+  `ui/src/store.rs` `Row.change` keeps it live; stored `change` rows
+  (`path (+N -M)`) fold into the edit row via `parse_change_row`.
+- `process.rs` merges the first tool call of a step into its head: the plan
+  description is the row title, the icon is the tool's (pen for edits,
+  terminal for commands), and the command/diff/output is the body. A shell
+  step's `Ran \`...\`` evidence is no longer repeated under the header.
+- `timeline.rs` renders edit paths with green `+N` / red `-M`, a `bash` /
+  `diff` labelled code panel (diff lines coloured), and keeps the summary
+  instead of dumping the whole edited file. Standalone change rows get the
+  same pen + path + counts. Tests: UI 99 passed, agent 1142 passed.
+
 ### Earlier sessions (condensed)
 
 - 2026-12-22: background jobs persisted (`<data_dir>/background/jobs.json`,

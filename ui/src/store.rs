@@ -11,7 +11,7 @@
 //! * `message_complete` folds the run into a finished message, plan and all.
 
 use jynuu_protocol::{
-    ContextUsage, DocumentRef, MemoryEntry, ModeInfo, ModelStatus, OptionalContextNote, Plan,
+    ContextUsage, DocumentRef, FileChange, MemoryEntry, ModeInfo, ModelStatus, OptionalContextNote, Plan,
     PresetInfo, ResourceReading, ServerEvent, SessionSummary, TaskView, ThinkingLevel, ToolInfo,
 };
 use leptos::prelude::*;
@@ -78,6 +78,18 @@ pub fn strip_run_report(text: &str) -> String {
     text.to_string()
 }
 
+/// Parse a stored change row: `path (+N -M)`.
+pub fn parse_change_row(content: &str) -> Option<(String, u32, u32)> {
+    let text = content.trim();
+    let open = text.rfind(" (+")?;
+    let body = text.strip_suffix(')')?;
+    let counts = body.get(open + 2..)?;
+    let (added, removed) = counts.split_once(" -")?;
+    let added = added.trim_start_matches('+').parse().ok()?;
+    let removed = removed.parse().ok()?;
+    Some((text[..open].to_string(), added, removed))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 #[allow(dead_code)] // ToolCall/ToolResult remain for the legacy ordered_rows tests.
 pub enum RowKind {
@@ -107,6 +119,9 @@ pub struct Row {
     /// the one-line summary; this is what the expanded body shows.
     pub result: Option<String>,
     pub error: Option<String>,
+    /// What the call changed on disk: path, added/removed lines, diff. The
+    /// edit row shows the counts beside the file and the diff in its body.
+    pub change: Option<FileChange>,
 }
 
 impl Row {
@@ -122,6 +137,7 @@ impl Row {
             args: None,
             result: None,
             error: None,
+            change: None,
         }
     }
 }
@@ -471,6 +487,7 @@ fn push_tool_result(
     result: Option<String>,
     error: Option<String>,
     document: Option<DocumentRef>,
+    change: Option<FileChange>,
     step: Option<usize>,
 ) {
     let index = live.stream.iter().rposition(|entry| match &entry.entry {
@@ -488,6 +505,9 @@ fn push_tool_result(
             row.detail = Some(content.to_string());
             row.result = result;
             row.error = error;
+            if change.is_some() {
+                row.change = change;
+            }
             if row.tool.is_none() {
                 row.tool = tool;
             }
@@ -502,6 +522,7 @@ fn push_tool_result(
     row.success = Some(success);
     row.result = result;
     row.error = error;
+    row.change = change;
     row.document = document;
     row.step = step;
     push_row(live, row);
@@ -1149,6 +1170,7 @@ impl Store {
                 result,
                 error,
                 document,
+                change,
                 step,
             } => {
                 self.live.update(|live| {
@@ -1164,6 +1186,7 @@ impl Store {
                         result.clone(),
                         error.clone(),
                         document.clone(),
+                        change.clone(),
                         step,
                     );
                     if let Some(document) = document {
@@ -1471,6 +1494,30 @@ impl Store {
                 )
                 .unwrap_or_default()
                 {
+                    // A stored edit carries its counts in a following `change`
+                    // row (`path (+N -M)`): fold them into the edit's own row
+                    // instead of drawing a second line for the same file.
+                    if row.kind == "change" {
+                        if let Some((path, added, removed)) = parse_change_row(&row.content) {
+                            let index = stream.iter().rposition(|entry| {
+                                matches!(&entry.entry, Entry::Row(existing)
+                                    if existing.kind == RowKind::Tool
+                                        && existing.success.is_some()
+                                        && existing.step == row.step_number)
+                            });
+                            if let Some(index) = index {
+                                if let Entry::Row(existing) = &mut stream[index].entry {
+                                    existing.change = Some(FileChange {
+                                        path,
+                                        added,
+                                        removed,
+                                        diff: String::new(),
+                                    });
+                                }
+                                continue;
+                            }
+                        }
+                    }
                     if row.kind == "tool_result" {
                         let tool = row.tool_name.clone();
                         let index = stream.iter().rposition(|entry| match &entry.entry {
@@ -1530,6 +1577,16 @@ impl Store {
                         } else {
                             row.success
                         };
+                        let change = if kind == RowKind::Change {
+                            parse_change_row(&row.content).map(|(path, added, removed)| FileChange {
+                                path,
+                                added,
+                                removed,
+                                diff: String::new(),
+                            })
+                        } else {
+                            None
+                        };
                         Entry::Row(Row {
                             kind,
                             content: row.content,
@@ -1541,6 +1598,7 @@ impl Store {
                             args: None,
                             result: None,
                             error: None,
+                            change,
                         })
                     };
                     stream.push(StreamEntry { id: next_id, entry });
@@ -1807,6 +1865,84 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_change_row_parses_its_path_and_counts() {
+        assert_eq!(
+            parse_change_row(r"C:/work/src/store.rs (+49 -0)"),
+            Some((r"C:/work/src/store.rs".to_string(), 49, 0))
+        );
+        assert_eq!(parse_change_row("no counts here"), None);
+    }
+
+    #[test]
+    fn a_live_edit_result_carries_its_change_counts_and_diff() {
+        let store = Store::new();
+        store.live.set(Live { active: true, ..Live::default() });
+        store.apply(ServerEvent::ProgressToolCall {
+            content: "Edit C://work//a.rs".into(),
+            name: "edit".into(),
+            args: serde_json::json!({ "path": "C://work//a.rs" }),
+            step: Some(1),
+        });
+        store.apply(ServerEvent::ProgressToolResult {
+            content: "Edited C://work//a.rs (1 replacement(s))".into(),
+            tool: "edit".into(),
+            success: true,
+            result: Some("full file".into()),
+            error: None,
+            document: None,
+            change: Some(FileChange {
+                path: "C://work//a.rs".into(),
+                added: 4,
+                removed: 1,
+                diff: "@@ -1 +1 @@\n-old\n+new".into(),
+            }),
+            step: Some(1),
+        });
+        store.live.with(|live| {
+            let Entry::Row(row) = &live.stream[0].entry else {
+                panic!("the edit row must exist");
+            };
+            let change = row.change.as_ref().expect("the edit keeps its change");
+            assert_eq!((change.added, change.removed), (4, 1));
+            assert!(change.diff.contains("+new"));
+        });
+    }
+
+    #[test]
+    fn a_stored_change_row_folds_into_the_edit_row() {
+        let store = Store::new();
+        let rows = serde_json::json!([
+            {"kind": "tool_call", "content": "Edit a.rs", "tool_name": "edit", "step_number": 1},
+            {"kind": "tool_result", "content": "Edited a.rs (1 replacement(s))", "tool_name": "edit", "success": true, "step_number": 1},
+            {"kind": "change", "content": "a.rs (+49 -0)", "tool_name": "edit", "success": true, "step_number": 1}
+        ]);
+        store.hydrate(vec![jynuu_protocol::StoredMessage {
+            id: "msg_edit".into(),
+            session_id: "s".into(),
+            role: "assistant".into(),
+            content: "done".into(),
+            plan: None,
+            plan_goal: None,
+            paused: false,
+            steps: rows,
+            created_at: String::new(),
+        }]);
+        store.messages.with(|messages| {
+            let rows: Vec<&Row> = messages[0]
+                .stream
+                .iter()
+                .filter_map(|entry| match &entry.entry {
+                    Entry::Row(row) => Some(row),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(rows.len(), 1, "one edit, one row");
+            let change = rows[0].change.as_ref().expect("the counts ride the edit row");
+            assert_eq!((change.path.as_str(), change.added, change.removed), ("a.rs", 49, 0));
+        });
+    }
+
     fn row(kind: RowKind, content: &str, step: Option<usize>) -> Row {
         Row {
             kind,
@@ -1819,6 +1955,7 @@ mod tests {
             args: None,
             result: None,
             error: None,
+            change: None,
         }
     }
 
@@ -1935,6 +2072,7 @@ mod tests {
             result: None,
             error: None,
             document: None,
+            change: None,
             step: Some(step),
         }
     }
@@ -2220,6 +2358,7 @@ mod tests {
             result: None,
             error: Some("exit code 1".into()),
             document: None,
+            change: None,
             step: Some(1),
         });
         store.live.with(|live| {

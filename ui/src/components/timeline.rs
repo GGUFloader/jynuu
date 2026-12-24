@@ -13,7 +13,23 @@
 //! it; the header names the work, the body shows the work.
 
 use crate::store::{Row, RowKind};
+use jynuu_protocol::StepStatus;
 use leptos::prelude::*;
+
+/// What a step header adds to the merged tool row: the plan's status marks,
+/// attempts, verification and any error. Kept in one struct so the plain head
+/// and the merged tool head draw the same facts.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct HeadMeta {
+    pub status: Option<StepStatus>,
+    pub attempts: u32,
+    pub verified: bool,
+    pub added_in_replan: Option<u32>,
+    pub superseded: bool,
+    pub kind_tag: Option<&'static str>,
+    pub error: Option<String>,
+    pub evidence: Option<String>,
+}
 
 /// The icon a tool row carries, one per kind of work.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -183,10 +199,18 @@ fn tool_command(tool: &str, row: &Row) -> String {
 }
 
 /// What the call produced: the full output when the server sent it, else the
-/// one-line summary.
+/// one-line summary. An edit's body shows its diff and summary instead of the
+/// whole file it wrote.
 fn tool_output(row: &Row) -> Option<(String, bool)> {
     if let Some(error) = row.error.as_ref().filter(|text| !text.trim().is_empty()) {
         return Some((clip(error, 12_000), true));
+    }
+    if row.change.is_some() {
+        return row
+            .detail
+            .as_ref()
+            .filter(|text| !text.trim().is_empty())
+            .map(|text| (clip(text, 12_000), row.success == Some(false)));
     }
     if let Some(result) = row.result.as_ref().filter(|text| !text.trim().is_empty()) {
         return Some((clip(result, 12_000), false));
@@ -195,6 +219,69 @@ fn tool_output(row: &Row) -> Option<(String, bool)> {
         return Some((clip(detail, 12_000), row.success == Some(false)));
     }
     None
+}
+
+fn is_edit_tool(tool: &str) -> bool {
+    matches!(tool, "write" | "edit" | "append_line" | "replace" | "patch" | "delete_file")
+}
+
+/// The full path an edit wrote, from the change when the server sent one and
+/// from the call's arguments otherwise.
+fn edit_path(tool: &str, row: &Row) -> Option<String> {
+    if !is_edit_tool(tool) {
+        return None;
+    }
+    if let Some(change) = &row.change {
+        if !change.path.trim().is_empty() {
+            return Some(change.path.clone());
+        }
+    }
+    if let Some(args) = &row.args {
+        if let Some(path) = arg_str(args, "path").or_else(|| arg_str(args, "source")) {
+            return Some(path.to_string());
+        }
+    }
+    let content = row.content.trim();
+    for prefix in ["Edit ", "Write ", "Append to ", "Delete "] {
+        if let Some(rest) = content.strip_prefix(prefix) {
+            if !rest.trim().is_empty() {
+                return Some(rest.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+/// The language label on the body's code panel, the way an editor names it.
+fn body_language(tool: &str, row: &Row) -> String {
+    if row.change.as_ref().is_some_and(|change| !change.diff.trim().is_empty()) {
+        return "diff".to_string();
+    }
+    match tool {
+        "shell" | "run_tests" | "git" => "bash".to_string(),
+        "edit" | "write" | "patch" | "append_line" | "replace" => "edit".to_string(),
+        "" => "tool".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn diff_lines(diff: &str) -> Vec<AnyView> {
+    diff.lines()
+        .map(|line| {
+            let class = if line.starts_with("+++") || line.starts_with("---") {
+                "hunk"
+            } else if line.starts_with('+') {
+                "add"
+            } else if line.starts_with('-') {
+                "del"
+            } else if line.starts_with("@@") {
+                "hunk"
+            } else {
+                ""
+            };
+            view! { <div class=class>{line.to_string()}</div> }.into_any()
+        })
+        .collect()
 }
 
 fn icon_svg(icon: ToolIcon) -> AnyView {
@@ -275,25 +362,58 @@ fn icon_svg(icon: ToolIcon) -> AnyView {
     }
 }
 
-fn tool_view(row: &Row) -> AnyView {
+fn tool_disclosure(row: &Row, title: Option<&str>, meta: Option<HeadMeta>) -> AnyView {
     let tool = row.tool.clone().unwrap_or_default();
     let icon = tool_icon(&tool);
-    let label = tool_label(&tool);
-    let target = tool_target(&tool, row.args.as_ref(), &row.content);
+    let label = title
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| tool_label(&tool));
+    let path = edit_path(&tool, row);
+    let target = if path.is_some() {
+        String::new()
+    } else {
+        tool_target(&tool, row.args.as_ref(), &row.content)
+    };
+    let change = row.change.clone();
     let running = row.success.is_none();
     let failed = row.success == Some(false);
-    let command = StoredValue::new(tool_command(&tool, row));
+    let has_diff = change.as_ref().is_some_and(|change| !change.diff.trim().is_empty());
+    let command = StoredValue::new(if has_diff {
+        String::new()
+    } else {
+        tool_command(&tool, row)
+    });
     let output = StoredValue::new(tool_output(row));
-    let tool_name = if tool.trim().is_empty() { "tool".to_string() } else { tool };
+    let language = StoredValue::new(body_language(&tool, row));
+    let diff = StoredValue::new(change.as_ref().map(|c| c.diff.clone()).unwrap_or_default());
     let open = RwSignal::new(false);
     let state = if running { "running" } else if failed { "fail" } else { "done" };
     let row_class = format!("tool-row {state}");
     let title_class = if running { "tool-title working" } else { "tool-title" };
     let has_command = !command.get_value().trim().is_empty();
+    let head = meta.is_some();
+    let attempts = meta
+        .as_ref()
+        .filter(|meta| meta.attempts > 1)
+        .map(|meta| format!("×{}", meta.attempts));
+    let verified = meta.as_ref().is_some_and(|meta| meta.verified);
+    let added_in_replan = meta.as_ref().and_then(|meta| meta.added_in_replan);
+    let superseded = meta.as_ref().is_some_and(|meta| meta.superseded);
+    let kind_tag = meta.as_ref().and_then(|meta| meta.kind_tag);
+    let error = meta.as_ref().and_then(|meta| meta.error.clone());
+    let evidence = meta.as_ref().and_then(|meta| meta.evidence.clone());
     view! {
         <div class=format!("tool-block {state}")>
             <button
-                class=move || format!("{row_class}{}", if open.get() { " open" } else { "" })
+                class=move || {
+                    format!(
+                        "{row_class}{}{}",
+                        if head { " head" } else { "" },
+                        if open.get() { " open" } else { "" },
+                    )
+                }
                 aria-expanded=move || open.get().to_string()
                 title="Show what this call ran and what it returned"
                 on:click=move |_| open.update(|value| *value = !*value)
@@ -301,24 +421,44 @@ fn tool_view(row: &Row) -> AnyView {
                 <span class="tool-icon">{icon_svg(icon)}</span>
                 <span class="tool-text">
                     <span class=title_class>{label}</span>
+                    {path.map(|path| view! { <span class="tool-path">{path}</span> })}
                     {(!target.is_empty()).then(|| view! { <span class="tool-target">{target}</span> })}
+                    {change.map(|change| view! {
+                        <span class="tool-diffstat">
+                            <span class="diff-add">{format!("+{}", change.added)}</span>
+                            <span class="diff-del">{format!("-{}", change.removed)}</span>
+                        </span>
+                    })}
+                    {kind_tag.map(|tag| view! { <span class="tag task">{tag}</span> })}
+                    {added_in_replan.map(|round| view! { <span class="tag replan">{format!("re-plan {round}")}</span> })}
+                    {superseded.then(|| view! { <span class="tag replaced">"replaced"</span> })}
+                    {attempts.map(|text| view! { <span class="proc-attempts">{text}</span> })}
+                    {verified.then(|| view! { <span class="proc-verified">"verified"</span> })}
                 </span>
                 <span class="tool-state" aria-hidden="true">
                     {if running { "" } else if failed { "✕" } else { "✓" }}
                 </span>
                 <span class=move || format!("tool-caret{}", if open.get() { " open" } else { "" })>"▾"</span>
             </button>
+            {error.map(|error| view! { <div class="proc-sub error">{error}</div> })}
+            {evidence.map(|evidence| view! { <div class="proc-sub evidence">{evidence}</div> })}
             <Show when=move || open.get()>
                 <div class="tool-body">
                     <div class="tool-body-head">
-                        <span class="tool-name">{tool_name.clone()}</span>
+                        <span class="tool-name">{move || language.get_value()}</span>
                         <span class="tool-body-state">
                             {if running { "Running" } else if failed { "Failed" } else { "Done" }}
                         </span>
                     </div>
                     <Show when=move || has_command>
-                        <pre class="tool-cmd">{move || command.get_value()}</pre>
+                        <pre class="tool-cmd"><code>{move || command.get_value()}</code></pre>
                     </Show>
+                    {move || if has_diff {
+                        let lines = diff_lines(&diff.get_value());
+                        view! { <div class="diff tool-diff">{lines}</div> }.into_any()
+                    } else {
+                        ().into_any()
+                    }}
                     {move || match output.get_value() {
                         Some((text, error)) => {
                             let class = if error { "tool-out error" } else { "tool-out" };
@@ -340,9 +480,44 @@ fn tool_view(row: &Row) -> AnyView {
     .into_any()
 }
 
+/// A step's tool row: the step description is the title, the icon names the
+/// kind of work, and the command or diff lives in the body.
+pub(crate) fn head_tool_view(row: &Row, title: &str, meta: HeadMeta) -> AnyView {
+    tool_disclosure(row, Some(title), Some(meta))
+}
+
+/// A standalone tool row (a second call in the same step, or a stream without
+/// a plan): the step's description when known, else the tool's plain label.
+pub(crate) fn tool_view(row: &Row, title: Option<&str>) -> AnyView {
+    tool_disclosure(row, title, None)
+}
+
 pub fn row_view(row: &Row) -> AnyView {
     if row.kind == RowKind::Tool {
-        return tool_view(row);
+        return tool_view(row, None);
+    }
+    if row.kind == RowKind::Change {
+        let path = row
+            .change
+            .as_ref()
+            .map(|change| change.path.clone())
+            .unwrap_or_else(|| row.content.clone());
+        let counts = row.change.as_ref().map(|change| (change.added, change.removed));
+        return view! {
+            <div class="row row-change">
+                <span class="row-icon">{icon_svg(ToolIcon::Write)}</span>
+                <span class="row-text">
+                    <span class="tool-path">{path}</span>
+                    {counts.map(|(added, removed)| view! {
+                        <span class="tool-diffstat">
+                            <span class="diff-add">{format!("+{added}")}</span>
+                            <span class="diff-del">{format!("-{removed}")}</span>
+                        </span>
+                    })}
+                </span>
+            </div>
+        }
+        .into_any();
     }
     let class = match row.kind {
         RowKind::Tool => unreachable!("tool rows take the disclosure path"),
@@ -354,7 +529,7 @@ pub fn row_view(row: &Row) -> AnyView {
                 "row row-fail"
             }
         }
-        RowKind::Change => "row row-change",
+        RowKind::Change => unreachable!("change rows take the edit path"),
         RowKind::Notice => "row row-notice",
         RowKind::Note => "row row-note",
     };
@@ -368,7 +543,7 @@ pub fn row_view(row: &Row) -> AnyView {
                 "✕"
             }
         }
-        RowKind::Change => "±",
+        RowKind::Change => unreachable!("change rows take the edit path"),
         RowKind::Notice => "·",
         RowKind::Note => "“",
     };
@@ -465,6 +640,7 @@ mod tests {
             args: Some(args),
             result: Some("no output".into()),
             error: None,
+            change: None,
         };
         assert_eq!(tool_command("shell", &row), "dir /s /b *notes*");
         assert_eq!(tool_output(&row), Some(("no output".into(), false)));

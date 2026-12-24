@@ -337,6 +337,18 @@ pub struct DocumentRef {
     pub quote: String,
 }
 
+/// What one call changed on disk: the path, how many lines went in and out,
+/// and the unified diff when the server has one. The transcript draws the
+/// counts beside the file name and the diff inside the call's body.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FileChange {
+    pub path: String,
+    pub added: u32,
+    pub removed: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub diff: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiffPreview {
     pub path: String,
@@ -812,6 +824,9 @@ pub enum ServerEvent {
         error: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         document: Option<DocumentRef>,
+        /// Set when the call wrote or edited a file: path, line counts, diff.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        change: Option<FileChange>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         step: Option<usize>,
     },
@@ -1263,6 +1278,7 @@ mod tests {
             result: Some("3".into()),
             error: None,
             document: None,
+            change: None,
             step: None,
         };
         let value = serde_json::to_value(&event).unwrap();

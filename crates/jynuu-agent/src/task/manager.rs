@@ -405,6 +405,14 @@ impl JobExecutor for RegistryExecutor {
                     ..PlanStep::default()
                 };
                 let verified = acceptance::apply(&mut step, &self.workspace);
+                let change = output.changed.as_ref().map(|changed| {
+                    jynuu_protocol::FileChange {
+                        path: changed.path.clone(),
+                        added: changed.added.min(u32::MAX as usize) as u32,
+                        removed: changed.removed.min(u32::MAX as usize) as u32,
+                        diff: jynuu_core::json::clip(&changed.diff, 12_000),
+                    }
+                });
                 self.transport.tool_result(
                     &output.summary,
                     &tool,
@@ -412,6 +420,7 @@ impl JobExecutor for RegistryExecutor {
                     Some(jynuu_core::json::clip(&output.content, 20_000)),
                     if verified { None } else { step.error.clone() },
                     output.document.clone(),
+                    change,
                 );
                 JobOutcome {
                     success: verified,
@@ -427,19 +436,19 @@ impl JobExecutor for RegistryExecutor {
                 }
             }
             Err(crate::tools::ToolError::Cancelled) => {
-                self.transport.tool_result("Cancelled", &tool, false, None, Some("cancelled".into()), None);
+                self.transport.tool_result("Cancelled", &tool, false, None, Some("cancelled".into()), None, None);
                 JobOutcome::failed("cancelled")
             }
             Err(crate::tools::ToolError::Denied) => {
                 let message = "The user did not approve this call, so it did not run.".to_string();
                 self.transport
-                    .tool_result(&message, &tool, false, None, Some(message.clone()), None);
+                    .tool_result(&message, &tool, false, None, Some(message.clone()), None, None);
                 JobOutcome::failed(message)
             }
             Err(error) => {
                 let message = error.to_string();
                 self.transport
-                    .tool_result(&message, &tool, false, None, Some(message.clone()), None);
+                    .tool_result(&message, &tool, false, None, Some(message.clone()), None, None);
                 JobOutcome::failed(message)
             }
         }

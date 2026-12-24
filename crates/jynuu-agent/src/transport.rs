@@ -448,6 +448,7 @@ impl Transport {
         result: Option<String>,
         error: Option<String>,
         document: Option<DocumentRef>,
+        change: Option<jynuu_protocol::FileChange>,
     ) {
         self.emit(ServerEvent::ProgressToolResult {
             content: content.into(),
@@ -456,6 +457,7 @@ impl Transport {
             result,
             error,
             document,
+            change,
             step: self.current_step(),
         });
     }
@@ -522,6 +524,7 @@ impl Transport {
                     result: None,
                     error: None,
                     document: None,
+                    change: None,
                     step: self.current_step(),
                 });
             }
@@ -537,6 +540,7 @@ impl Transport {
                     result: None,
                     error: Some(rest.to_string()),
                     document: None,
+                    change: None,
                     step: self.current_step(),
                 });
             }

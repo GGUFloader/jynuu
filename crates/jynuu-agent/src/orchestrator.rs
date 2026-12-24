@@ -214,6 +214,14 @@ impl Orchestrator {
                         &document.quote,
                     );
                 }
+                let change = output.changed.as_ref().map(|changed| {
+                    jynuu_protocol::FileChange {
+                        path: changed.path.clone(),
+                        added: changed.added.min(u32::MAX as usize) as u32,
+                        removed: changed.removed.min(u32::MAX as usize) as u32,
+                        diff: jynuu_core::json::clip(&changed.diff, 12_000),
+                    }
+                });
                 self.transport.tool_result(
                     &summary,
                     &tool,
@@ -221,6 +229,7 @@ impl Orchestrator {
                     Some(jynuu_core::json::clip(&output.content, 20_000)),
                     None,
                     output.document.clone(),
+                    change,
                 );
                 self.succeeded.insert(signature.clone());
                 self.failures.remove(&signature);
@@ -253,7 +262,7 @@ impl Orchestrator {
                     other => other.to_string(),
                 };
                 self.transport
-                    .tool_result(&message, &tool, false, None, Some(message.clone()), None);
+                    .tool_result(&message, &tool, false, None, Some(message.clone()), None, None);
                 let failure = self
                     .failures
                     .entry(signature)

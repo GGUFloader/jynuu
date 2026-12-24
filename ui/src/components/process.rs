@@ -11,7 +11,7 @@
 //! is being read.
 
 use crate::components::thinking::{LiveThought, StoredThought};
-use crate::components::timeline::{row_view, tool_label};
+use crate::components::timeline::{head_tool_view, row_view, tool_label, tool_view, HeadMeta};
 use crate::markdown;
 use crate::store::{Entry, Row, RowKind, Store, StreamEntry, Thought};
 use leptos::prelude::*;
@@ -39,6 +39,9 @@ pub enum Item {
         title: String,
         status: Option<StepStatus>,
         detail: HeadDetail,
+        /// The step's first tool call, drawn as this row's disclosure body so
+        /// the description is the title and the command/diff is one click away.
+        tool: Option<Row>,
     },
     Thought {
         key: String,
@@ -50,6 +53,8 @@ pub enum Item {
     Row {
         key: String,
         row: Row,
+        /// The plan step's description, used as a tool row's title when known.
+        title: Option<String>,
     },
     Text {
         key: String,
@@ -124,7 +129,12 @@ pub fn items(plan: Option<&Plan>, stream: &[StreamEntry], live: bool) -> Vec<Ite
                     attempts: planned.attempts,
                     error: planned.error.clone(),
                     verification: planned.verification.clone(),
-                    evidence: planned.evidence.clone(),
+                    // The shell summary ("Ran `...`") is the command again;
+                    // the command already lives inside the tool's body.
+                    evidence: planned
+                        .evidence
+                        .clone()
+                        .filter(|text| !text.trim_start().starts_with("Ran ")),
                 },
                 None => HeadDetail::default(),
             };
@@ -134,6 +144,7 @@ pub fn items(plan: Option<&Plan>, stream: &[StreamEntry], live: bool) -> Vec<Ite
                 title,
                 status: planned.map(|planned| planned.status),
                 detail,
+                tool: None,
             });
         }
         match &entry.entry {
@@ -186,7 +197,22 @@ pub fn items(plan: Option<&Plan>, stream: &[StreamEntry], live: bool) -> Vec<Ite
                     ),
                     _ => format!("r{}:{}", entry.id, row.content.len()),
                 };
-                out.push(Item::Row { key, row: row.clone() });
+                // The first tool call of a step becomes that step's own row:
+                // its title is the step description, with the command and
+                // output in the body. A second call in the same step stays a
+                // separate row and still borrows the description as its title.
+                if row.kind == RowKind::Tool {
+                    if let Some(index) = out.iter().rposition(|item| {
+                        matches!(item, Item::Head { step: head_step, tool: None, .. } if *head_step == step)
+                    }) {
+                        if let Item::Head { key: head_key, tool, .. } = &mut out[index] {
+                            *head_key = format!("{head_key}:{key}");
+                            *tool = Some(row.clone());
+                            continue;
+                        }
+                    }
+                }
+                out.push(Item::Row { key, row: row.clone(), title: step_title.clone() });
             }
             Entry::Text(_) => unreachable!("text parts are handled before the step header"),
         }
@@ -246,7 +272,27 @@ fn head_class(status: Option<StepStatus>) -> &'static str {
 
 fn item_view(item: Item) -> AnyView {
     match item {
-        Item::Head { step, title, status, detail, .. } => {
+        Item::Head { step, title, status, detail, tool, .. } => {
+            if let Some(row) = tool {
+                let meta = HeadMeta {
+                    status,
+                    attempts: detail.attempts,
+                    verified: detail.verification.as_deref() == Some("l1"),
+                    added_in_replan: detail.added_in_replan,
+                    superseded: detail.superseded,
+                    kind_tag: match detail.kind {
+                        Some(NodeKind::Branch) => Some("task"),
+                        Some(NodeKind::Loop) => Some("loop"),
+                        _ => None,
+                    },
+                    error: detail.error,
+                    evidence: detail.evidence,
+                };
+                return view! {
+                    <div class="proc-block">{head_tool_view(&row, &title, meta)}</div>
+                }
+                .into_any();
+            }
             let mark = mark_for(status);
             let class = head_class(status);
             let running = status == Some(StepStatus::Running);
@@ -287,7 +333,13 @@ fn item_view(item: Item) -> AnyView {
             Some(thought) => view! { <StoredThought thought=thought /> }.into_any(),
             None => view! { <LiveThought id=id /> }.into_any(),
         },
-        Item::Row { row, .. } => view! { <div class="proc-row">{row_view(&row)}</div> }.into_any(),
+        Item::Row { row, title, .. } => {
+            if row.kind == RowKind::Tool {
+                view! { <div class="proc-row">{tool_view(&row, title.as_deref())}</div> }.into_any()
+            } else {
+                view! { <div class="proc-row">{row_view(&row)}</div> }.into_any()
+            }
+        }
         Item::Text { id, text, .. } => match text {
             Some(text) => view! {
                 <div class="reply part-text md" inner_html=markdown::to_html(&text)></div>
@@ -343,6 +395,7 @@ mod tests {
                     args: None,
                     result: None,
                     error: None,
+                    change: None,
                 }),
             },
             StreamEntry {
@@ -354,11 +407,13 @@ mod tests {
             },
         ];
         let built = items(None, &stream, false);
-        assert_eq!(built.len(), 3);
-        assert!(matches!(&built[0], Item::Head { step: Some(1), .. }));
-        assert!(matches!(&built[1], Item::Row { .. }));
+        assert_eq!(built.len(), 2, "the tool call is merged into the step head");
         assert!(matches!(
-            &built[2],
+            &built[0],
+            Item::Head { step: Some(1), tool: Some(row), .. } if row.tool.as_deref() == Some("read")
+        ));
+        assert!(matches!(
+            &built[1],
             Item::Text { text: Some(text), .. } if text == "answer"
         ));
     }
@@ -381,6 +436,7 @@ mod tests {
                     args: None,
                     result: None,
                     error: None,
+                    change: None,
                 }),
             },
             StreamEntry {
@@ -396,11 +452,51 @@ mod tests {
                     args: None,
                     result: None,
                     error: None,
+                    change: None,
                 }),
             },
         ];
         let built = items(None, &stream, false);
-        let rows = built.iter().filter(|item| matches!(item, Item::Row { .. })).count();
-        assert_eq!(rows, 1, "the notice repeats the tool result and is dropped");
+        assert_eq!(built.len(), 1, "the notice repeats the tool result and is dropped");
+        assert!(matches!(&built[0], Item::Head { tool: Some(_), .. }));
+    }
+
+    /// The command is inside the call's body, so the shell's "Ran `...`"
+    /// evidence is not repeated as a line under the step.
+    #[test]
+    fn shell_evidence_that_repeats_the_command_is_not_drawn_under_the_step() {
+        let plan = Plan {
+            steps: vec![jynuu_protocol::PlanStep {
+                number: 1,
+                description: "List the files".into(),
+                tool: Some("shell".into()),
+                evidence: Some("Ran `Get-ChildItem`".into()),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let stream = vec![StreamEntry {
+            id: 0,
+            entry: Entry::Row(Row {
+                kind: RowKind::Tool,
+                content: "Run command: Get-ChildItem".into(),
+                detail: Some("file1.txt".into()),
+                tool: Some("shell".into()),
+                success: Some(true),
+                step: Some(1),
+                document: None,
+                args: Some(serde_json::json!({ "command": "Get-ChildItem" })),
+                result: Some("file1.txt".into()),
+                error: None,
+                change: None,
+            }),
+        }];
+        let built = items(Some(&plan), &stream, false);
+        let Item::Head { title, detail, tool, .. } = &built[0] else {
+            panic!("the step opens with its head");
+        };
+        assert_eq!(title, "List the files");
+        assert!(detail.evidence.is_none(), "the command is not repeated as evidence");
+        assert_eq!(tool.as_ref().and_then(|row| row.tool.as_deref()), Some("shell"));
     }
 }
