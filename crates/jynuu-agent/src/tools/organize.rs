@@ -15,6 +15,7 @@ use async_trait::async_trait;
 use jynuu_core::config::{
     ReasoningEffort, Sampling, ORGANIZE_MAX_FILES, ORGANIZE_MAX_STEM_CHARS, ORGANIZE_NAME_BATCH,
     ORGANIZE_NAME_CONCURRENCY, ORGANIZE_NAME_EXCERPT_TOKENS, ORGANIZE_NAME_MAX_TOKENS,
+    ORGANIZE_PLACE_PACE_CEIL_MS, ORGANIZE_PLACE_PACE_MAX_MS, ORGANIZE_PLACE_PACE_MS,
     ORGANIZE_PREVIEW_ROWS,
 };
 use jynuu_llm::{ChatMessage, ChatRequest, InferenceEngine, Purpose};
@@ -1053,7 +1054,18 @@ fn emit_progress(
     line: impl Into<String>,
     kind: &str,
 ) {
-    if let Some(transport) = &ctx.transport {
+    emit_transport_progress(&ctx.transport, stage, done, total, line, kind);
+}
+
+fn emit_transport_progress(
+    transport: &Option<Arc<crate::transport::Transport>>,
+    stage: &str,
+    done: usize,
+    total: usize,
+    line: impl Into<String>,
+    kind: &str,
+) {
+    if let Some(transport) = transport {
         transport.tool_progress(
             "organize_files",
             stage,
@@ -1450,11 +1462,24 @@ enum ProjectOutcome {
 /// belong to each project, and which files belong to a year; everything it
 /// does not list goes to `General`.
 async fn model_projects(ctx: &ToolContext, manifest: &Manifest) -> ProjectOutcome {
+    model_projects_for_files(ctx, &manifest.files, &[]).await
+}
+
+/// Project grouping over a slice of files: the whole manifest for a dry run,
+/// or one naming chunk during a live run so a chunk can be placed before the
+/// next chunk is named. `known_projects` lists folder names already chosen by
+/// the model so later chunks reuse them. With no known projects the user
+/// prompt stays byte-identical to `File names:\n...`.
+async fn model_projects_for_files(
+    ctx: &ToolContext,
+    files: &[ManifestFile],
+    known_projects: &[String],
+) -> ProjectOutcome {
     let Some(model) = ctx.model.clone() else { return ProjectOutcome::Unavailable };
     let mut lines: Vec<String> = Vec::new();
     let mut listed: Vec<usize> = Vec::new();
     let mut budget = 24_000usize;
-    for file in &manifest.files {
+    for file in files {
         let ext = if file.extension.is_empty() {
             "no extension".to_string()
         } else {
@@ -1472,11 +1497,21 @@ async fn model_projects(ctx: &ToolContext, manifest: &Manifest) -> ProjectOutcom
     if listed.len() < 2 {
         return ProjectOutcome::Plan(ProjectPlan::default());
     }
+    let mut user_prompt = format!("File names:\n{}", lines.join("\n"));
+    if !known_projects.is_empty() {
+        let mut known: Vec<String> = known_projects.to_vec();
+        known.sort();
+        known.dedup();
+        user_prompt.push_str(&format!(
+            "\nKnown project folders (reuse the exact spelling when a file belongs to one): {}",
+            known.join(", ")
+        ));
+    }
     let mut request = ChatRequest::new(
         Purpose::Chat,
         vec![
             ChatMessage::system(PROJECT_SYSTEM_PROMPT),
-            ChatMessage::user(format!("File names:\n{}", lines.join("\n"))),
+            ChatMessage::user(user_prompt),
         ],
     )
     .with_effort(ReasoningEffort::Off)
@@ -1509,6 +1544,7 @@ async fn run_naming(
     manifest: &mut Manifest,
     batch_size: usize,
     concurrency: usize,
+    mut placer: Option<&mut InterleavedPlacer>,
 ) -> Result<NamingReport, ToolError> {
     let mut notes = Vec::new();
     if concurrency > ORGANIZE_NAME_CONCURRENCY {
@@ -1518,10 +1554,9 @@ async fn run_naming(
     }
     let batches = split_batches(&manifest.files, batch_size);
     let total = batches.len();
-    let pending: Vec<(usize, Vec<usize>)> = batches
-        .into_iter()
-        .enumerate()
-        .map(|(index, ids)| (index + 1, ids))
+    let all_chunks: Vec<(usize, Vec<usize>)> = batches.into_iter().enumerate().map(|(i, ids)| (i + 1, ids)).collect();
+    let pending: Vec<(usize, Vec<usize>)> = all_chunks
+        .iter()
         .filter(|(_, ids)| {
             ids.iter().any(|id| {
                 manifest
@@ -1532,10 +1567,12 @@ async fn run_naming(
                     .unwrap_or(false)
             })
         })
+        .cloned()
         .collect();
-    if pending.is_empty() {
+    if pending.is_empty() && placer.is_none() {
         return Ok(NamingReport { batches_total: total, requests_sent: 0, batches_failed: 0, notes });
     }
+    let pending_lookup: std::collections::HashSet<usize> = pending.iter().map(|(no, _)| *no).collect();
     let batch_total = pending.len();
     let all_files = manifest.files.len();
     let named_now = |manifest: &Manifest| manifest.files.iter().filter(|file| file.named).count();
@@ -1550,23 +1587,32 @@ async fn run_naming(
             format!("No model attached: {readable} readable file(s) keep their original names"),
             "warn",
         );
+        if let Some(p) = placer.as_deref_mut() {
+            for (_, ids) in &all_chunks {
+                if ctx.cancel.is_cancelled() {
+                    return Err(ToolError::Cancelled);
+                }
+                p.enqueue_chunk(ctx, manifest, ids).await?;
+            }
+        }
         return Ok(NamingReport { batches_total: total, requests_sent: 0, batches_failed: 0, notes });
     };
     let mut called = 0usize;
     let mut failed = 0usize;
-    for (position, (batch_no, ids)) in pending.into_iter().enumerate() {
+    let mut position = 0usize;
+    for (batch_no, ids) in all_chunks.into_iter() {
         if ctx.cancel.is_cancelled() {
             return Err(ToolError::Cancelled);
         }
+        if pending_lookup.contains(&batch_no) {
+        position += 1;
         let batch: Vec<ManifestFile> = ids
             .iter()
             .filter_map(|id| manifest.files.iter().find(|file| file.id == *id).cloned())
             .filter(|file| !file.named)
             .collect();
-        if batch.is_empty() {
-            continue;
-        }
-        let stage = format!("Naming batch {batch_no} of {batch_total}");
+        if !batch.is_empty() {
+        let stage = format!("Naming batch {batch_no} of {total}");
         let sample_old = batch
             .iter()
             .take(2)
@@ -1579,8 +1625,7 @@ async fn run_naming(
             named_now(manifest),
             all_files,
             format!(
-                "Batch {} of {batch_total} — reading {} file excerpts and asking the model to name them (e.g. {sample_old})",
-                position + 1,
+                "Batch {position} of {batch_total} — reading {} file excerpts and asking the model to name them (e.g. {sample_old})",
                 batch.len(),
             ),
             "step",
@@ -1615,6 +1660,11 @@ async fn run_naming(
                 }
             }
         }
+        // Cancelled mid-reply: do not place a batch the user just cancelled;
+        // previously placed chunks stay on disk and have an undo snapshot.
+        if ctx.cancel.is_cancelled() {
+            return Err(ToolError::Cancelled);
+        }
         match &outcome {
             Ok(()) => {
                 let mut examples: Vec<String> = Vec::new();
@@ -1642,7 +1692,7 @@ async fn run_naming(
                     named_now(manifest),
                     all_files,
                     format!(
-                        "Batch {batch_no}/{batch_total} done in {:.1}s: {renamed} renamed, {kept} kept original name",
+                        "Batch {batch_no}/{total} named in {:.1}s: {renamed} renamed, {kept} kept original name",
                         batch_started.elapsed().as_secs_f64()
                     ),
                     "step",
@@ -1663,10 +1713,15 @@ async fn run_naming(
                     &stage,
                     named_now(manifest),
                     all_files,
-                    format!("Batch {batch_no}/{batch_total} failed twice ({err}) — keeping original names for {} files", batch.len()),
+                    format!("Batch {batch_no}/{total} failed twice ({err}) — keeping original names for {} files", batch.len()),
                     "warn",
                 );
             }
+        }
+        }
+        }
+        if let Some(p) = placer.as_deref_mut() {
+            p.enqueue_chunk(ctx, manifest, &ids).await?;
         }
     }
     Ok(NamingReport { batches_total: total, requests_sent: called, batches_failed: failed, notes })
@@ -1718,10 +1773,34 @@ fn build_plan(
     folders: &HashMap<usize, String>,
     project_plan: &ProjectPlan,
 ) -> Vec<CopyItem> {
-    let mut reserved: HashSet<String> = HashSet::new();
+    build_plan_items(
+        workspace,
+        target,
+        output,
+        scan.ops.folders,
+        scan.group_by,
+        &manifest.files,
+        folders,
+        project_plan,
+        &mut HashSet::new(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_plan_items(
+    workspace: &Path,
+    target: &Path,
+    output: &Path,
+    ops_folders: bool,
+    group_by: GroupBy,
+    files: &[ManifestFile],
+    folders: &HashMap<usize, String>,
+    project_plan: &ProjectPlan,
+    reserved: &mut HashSet<String>,
+) -> Vec<CopyItem> {
     let source_keys: HashSet<String> = HashSet::new();
-    let mut items = Vec::with_capacity(manifest.files.len());
-    for file in &manifest.files {
+    let mut items = Vec::with_capacity(files.len());
+    for file in files {
         let from_abs = target.join(&file.path);
         if !from_abs.is_file() {
             continue;
@@ -1735,8 +1814,8 @@ fn build_plan(
                 .unwrap_or_else(|| file.old_name.clone()),
         };
         let file_name = format!("{stem}{}", file.extension);
-        let dir_rel = if scan.ops.folders {
-            let folder = match scan.group_by {
+        let dir_rel = if ops_folders {
+            let folder = match group_by {
                 GroupBy::Content => folders
                     .get(&file.id)
                     .filter(|name| {
@@ -1761,7 +1840,7 @@ fn build_plan(
         };
         let dir_abs = if dir_rel.is_empty() { output.to_path_buf() } else { output.join(&dir_rel) };
         let desired = dir_abs.join(&file_name);
-        let to_abs = unique_destination(desired, &from_abs, workspace, &mut reserved, &source_keys);
+        let to_abs = unique_destination(desired, &from_abs, workspace, reserved, &source_keys);
         items.push(CopyItem {
             id: file.id,
             from_rel,
@@ -1773,6 +1852,378 @@ fn build_plan(
     }
     items
 }
+
+struct PlacedCopy {
+    item: CopyItem,
+    new_dirs: Vec<String>,
+}
+
+/// Copy and verify one item without ever touching the source or overwriting a
+/// destination. Undo bookkeeping records every directory level created.
+fn place_one(
+    workspace: &Path,
+    item: &CopyItem,
+    source: Option<&ManifestFile>,
+) -> Result<PlacedCopy, String> {
+    let Ok(from_check) = sandbox::resolve_workspace(workspace, &item.from_rel) else {
+        return Err(format!("{}: outside workspace", item.from_rel));
+    };
+    let Ok(to_check) = sandbox::resolve_workspace(workspace, &item.to_rel) else {
+        return Err(format!("{}: destination outside workspace", item.from_rel));
+    };
+    if !from_check.is_file() {
+        return Err(format!("{}: source file is missing", item.from_rel));
+    }
+    if let Some(source) = source {
+        if !source_unchanged(source, &from_check) {
+            return Err(format!("{}: source changed since scanning; not copied", item.from_rel));
+        }
+    }
+    let mut missing_dirs: Vec<PathBuf> = Vec::new();
+    let mut cursor = to_check.parent().map(Path::to_path_buf).unwrap_or_else(|| workspace.to_path_buf());
+    while cursor.starts_with(workspace) && !cursor.exists() {
+        missing_dirs.push(cursor.clone());
+        match cursor.parent() {
+            Some(up) if up != cursor => cursor = up.to_path_buf(),
+            _ => break,
+        }
+    }
+    if let Some(parent) = to_check.parent() {
+        if let Err(err) = std::fs::create_dir_all(parent) {
+            return Err(format!("{}: could not create {}: {err}", item.from_rel, item.to_rel));
+        }
+    }
+    let mut new_dirs: Vec<String> = missing_dirs
+        .into_iter()
+        .filter_map(|dir| dir.strip_prefix(workspace).ok().map(|rel| rel.to_string_lossy().replace('\\', "/")))
+        .collect();
+    // Never overwrite: if the destination appeared since planning, pick a new name.
+    let mut destination = to_check.clone();
+    if destination.exists() {
+        let stem = destination
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "File".into());
+        let ext = destination.extension().map(|e| e.to_string_lossy().to_string());
+        let mut n = 2usize;
+        loop {
+            let name = match &ext {
+                Some(e) => format!("{stem} ({n}).{e}"),
+                None => format!("{stem} ({n})"),
+            };
+            let candidate = destination.parent().unwrap_or(workspace).join(name);
+            if !candidate.exists() {
+                destination = candidate;
+                break;
+            }
+            n += 1;
+        }
+    }
+    match std::fs::copy(&from_check, &destination) {
+        Ok(_) => {
+            if same_contents(&from_check, &destination).unwrap_or(false) {
+                let mut copied = item.clone();
+                copied.to_rel = rel_slash(&destination, workspace);
+                new_dirs.sort();
+                new_dirs.dedup();
+                Ok(PlacedCopy { item: copied, new_dirs })
+            } else {
+                let _ = std::fs::remove_file(&destination);
+                Err(format!("{}: copy verification failed (content differs); copy removed", item.from_rel))
+            }
+        }
+        Err(err) => Err(format!("{}: copy failed: {err}", item.from_rel)),
+    }
+}
+
+enum PlaceMsg {
+    Chunk { items: Vec<CopyItem>, at: std::time::Instant },
+}
+
+#[derive(Default)]
+struct PlacementResult {
+    done: Vec<CopyItem>,
+    failed: Vec<String>,
+    folders_created: HashSet<String>,
+    cancelled: bool,
+}
+
+fn persist_undo_snapshot(
+    workspace: &Path,
+    done: &[CopyItem],
+    folders_created: &HashSet<String>,
+    output_rel: &str,
+) {
+    if done.is_empty() {
+        return;
+    }
+    let mut folders: Vec<String> = folders_created.iter().cloned().collect();
+    folders.sort();
+    let _ = write_last_record(workspace, "apply", &copy_entries(done), output_rel, &folders);
+}
+
+fn accept_chunk(
+    queue: &mut std::collections::VecDeque<CopyItem>,
+    last_chunk_at: &mut Option<std::time::Instant>,
+    pace_ms: &mut u64,
+    base_pace_ms: u64,
+    items: Vec<CopyItem>,
+    at: std::time::Instant,
+) {
+    if items.is_empty() {
+        return;
+    }
+    if base_pace_ms > 0 {
+        if let Some(previous) = *last_chunk_at {
+            let interval = at.saturating_duration_since(previous).as_millis() as u64;
+            let per_file = interval / (items.len() as u64).max(1);
+            *pace_ms = per_file.clamp(base_pace_ms, ORGANIZE_PLACE_PACE_CEIL_MS);
+        }
+    }
+    *last_chunk_at = Some(at);
+    queue.extend(items);
+}
+
+/// Background placement worker: drains planned copies one by one while the
+/// model names the next batch, so the output folder visibly fills up
+/// throughout the run instead of bursting at the end. `base_pace_ms` is the
+/// minimum pause between files (0 runs at full speed). On a live run the
+/// worker spaces each file of a chunk by the observed naming interval divided
+/// by the chunk size (clamped to `base_pace_ms..=ORGANIZE_PLACE_PACE_CEIL_MS`),
+/// so placement keeps pace with naming and overlaps it with no added
+/// wall-clock time. Once naming ends it drops back to `base_pace_ms` to
+/// finish the last chunk. Stops immediately on cancel and keeps periodic undo
+/// snapshots on disk.
+#[allow(clippy::too_many_arguments)]
+fn spawn_placement_worker(
+    workspace: PathBuf,
+    transport: Option<Arc<crate::transport::Transport>>,
+    cancel: tokio_util::sync::CancellationToken,
+    by_id: HashMap<usize, ManifestFile>,
+    copy_total: usize,
+    output_rel: String,
+    base_pace_ms: u64,
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<PlaceMsg>,
+) -> tokio::task::JoinHandle<PlacementResult> {
+    tokio::spawn(async move {
+        let mut out = PlacementResult::default();
+        let mut seen_dirs: HashSet<String> = HashSet::new();
+        let mut last_emit = std::time::Instant::now() - std::time::Duration::from_millis(500);
+        let mut queue: std::collections::VecDeque<CopyItem> = std::collections::VecDeque::new();
+        let mut last_chunk_at: Option<std::time::Instant> = None;
+        let mut pace_ms = base_pace_ms;
+        let mut closed = false;
+        loop {
+            // Pull chunks that already arrived; their timestamps measure the
+            // real naming interval even while the worker was busy placing.
+            if !closed {
+                loop {
+                    match rx.try_recv() {
+                        Ok(PlaceMsg::Chunk { items, at }) => accept_chunk(
+                            &mut queue,
+                            &mut last_chunk_at,
+                            &mut pace_ms,
+                            base_pace_ms,
+                            items,
+                            at,
+                        ),
+                        Err(tokio::sync::mpsc::error::TryRecvError::Empty) => break,
+                        Err(tokio::sync::mpsc::error::TryRecvError::Disconnected) => {
+                            closed = true;
+                            pace_ms = base_pace_ms;
+                            break;
+                        }
+                    }
+                }
+            }
+            let Some(item) = queue.pop_front() else {
+                if closed {
+                    break;
+                }
+                let next = tokio::select! {
+                    _ = cancel.cancelled() => { out.cancelled = true; break; }
+                    next = rx.recv() => next,
+                };
+                match next {
+                    Some(PlaceMsg::Chunk { items, at }) => accept_chunk(
+                        &mut queue,
+                        &mut last_chunk_at,
+                        &mut pace_ms,
+                        base_pace_ms,
+                        items,
+                        at,
+                    ),
+                    None => break,
+                }
+                continue;
+            };
+            if cancel.is_cancelled() {
+                out.cancelled = true;
+                break;
+            }
+            match place_one(&workspace, &item, by_id.get(&item.id)) {
+                Ok(placed) => {
+                    for dir in &placed.new_dirs {
+                        out.folders_created.insert(dir.clone());
+                    }
+                    let parent_key = Path::new(&placed.item.to_rel)
+                        .parent()
+                        .map(|p| rel_slash(p, &workspace))
+                        .unwrap_or_default();
+                    let new_folder = seen_dirs.insert(parent_key.clone());
+                    let count_now = out.done.len() + 1;
+                    let from_name = clip_chars(
+                        Path::new(&item.from_rel)
+                            .file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_else(|| item.from_rel.clone())
+                            .as_str(),
+                        40,
+                    );
+                    let copy_line = format!("{}  ->  {}", from_name, clip_chars(&placed.item.to_rel, 78));
+                    out.done.push(placed.item);
+                    if new_folder && !parent_key.is_empty() {
+                        emit_transport_progress(
+                            &transport,
+                            "Placing & verifying copies",
+                            count_now,
+                            copy_total,
+                            format!("New folder: {parent_key}/  (file {count_now} of {copy_total} on disk)"),
+                            "info",
+                        );
+                        emit_transport_progress(&transport, "Placing & verifying copies", count_now, copy_total, copy_line, "copy");
+                        last_emit = std::time::Instant::now();
+                    } else if base_pace_ms >= 50 || last_emit.elapsed().as_millis() >= 140 || count_now == copy_total {
+                        emit_transport_progress(
+                            &transport,
+                            "Placing & verifying copies",
+                            count_now,
+                            copy_total,
+                            format!("[{count_now}/{copy_total} on disk] {copy_line}"),
+                            "copy",
+                        );
+                        last_emit = std::time::Instant::now();
+                    }
+                    if out.done.len() % 25 == 0 {
+                        persist_undo_snapshot(&workspace, &out.done, &out.folders_created, &output_rel);
+                    }
+                }
+                Err(err) => out.failed.push(err),
+            }
+            if pace_ms > 0 {
+                tokio::select! {
+                    _ = cancel.cancelled() => { out.cancelled = true; break; }
+                    _ = tokio::time::sleep(std::time::Duration::from_millis(pace_ms)) => {}
+                }
+            }
+        }
+        persist_undo_snapshot(&workspace, &out.done, &out.folders_created, &output_rel);
+        out
+    })
+}
+
+/// Feeds named chunks into the background placement worker as soon as their
+/// naming (and optional per-chunk project grouping) settles, so placement
+/// overlaps the next model call instead of waiting for every batch.
+struct InterleavedPlacer {
+    workspace: PathBuf,
+    target: PathBuf,
+    output: PathBuf,
+    ops: Operations,
+    group_by: GroupBy,
+    folders: HashMap<usize, String>,
+    project_plan: ProjectPlan,
+    project_notice_done: bool,
+    reserved: HashSet<String>,
+    tx: tokio::sync::mpsc::UnboundedSender<PlaceMsg>,
+    planned: usize,
+    invalid_names: usize,
+    notes: Vec<String>,
+}
+
+impl InterleavedPlacer {
+    async fn enqueue_chunk(
+        &mut self,
+        ctx: &ToolContext,
+        manifest: &mut Manifest,
+        ids: &[usize],
+    ) -> Result<(), ToolError> {
+        self.invalid_names += finalize_names(manifest);
+        let files: Vec<ManifestFile> = ids
+            .iter()
+            .filter_map(|id| manifest.files.iter().find(|file| file.id == *id).cloned())
+            .collect();
+        if files.is_empty() {
+            return Ok(());
+        }
+        if self.ops.folders && self.group_by == GroupBy::Project {
+            let known: Vec<String> = self.project_plan.projects.values().cloned().collect();
+            match model_projects_for_files(ctx, &files, &known).await {
+                ProjectOutcome::Plan(plan) => {
+                    if !plan.projects.is_empty() || !plan.years.is_empty() {
+                        let mut project_counts: BTreeMap<&String, usize> = BTreeMap::new();
+                        for name in plan.projects.values() {
+                            *project_counts.entry(name).or_insert(0) += 1;
+                        }
+                        let mut labels: Vec<String> = project_counts
+                            .iter()
+                            .take(8)
+                            .map(|(name, count)| format!("{name} ({count})"))
+                            .collect();
+                        if project_counts.len() > 8 {
+                            labels.push(format!("+{} more projects", project_counts.len() - 8));
+                        }
+                        if !plan.years.is_empty() {
+                            labels.push(format!("{} year-folder file(s)", plan.years.len()));
+                        }
+                        emit_progress(
+                            ctx,
+                            "Grouping into projects & years",
+                            0,
+                            0,
+                            format!("Model grouped this batch: {}", labels.join(", ")),
+                            "info",
+                        );
+                    }
+                    self.project_plan.projects.extend(plan.projects);
+                    self.project_plan.years.extend(plan.years);
+                }
+                ProjectOutcome::Unavailable => {
+                    if !self.project_notice_done {
+                        self.notes.push("no model attached: no project or year folders were created; every file goes to General by extension".to_string());
+                        emit_progress(ctx, "Grouping into projects & years", 0, 0, "No model attached: placing everything in General by format", "warn");
+                        self.project_notice_done = true;
+                    }
+                }
+                ProjectOutcome::Failed(err) => {
+                    if !self.project_notice_done {
+                        self.notes.push(format!("project grouping failed ({err}); unclassified batches go to General by extension"));
+                        emit_progress(ctx, "Grouping into projects & years", 0, 0, format!("Grouping failed ({err}); placing this batch in General by format"), "warn");
+                        self.project_notice_done = true;
+                    }
+                }
+            }
+        }
+        let items = build_plan_items(
+            &self.workspace,
+            &self.target,
+            &self.output,
+            self.ops.folders,
+            self.group_by,
+            &files,
+            &self.folders,
+            &self.project_plan,
+            &mut self.reserved,
+        );
+        let count = items.len();
+        if count > 0 && self.tx.send(PlaceMsg::Chunk { items, at: std::time::Instant::now() }).is_err() {
+            return Err(ToolError::Cancelled);
+        }
+        self.planned += count;
+        Ok(())
+    }
+}
+
 
 /// The complete rename preview: one `- old` / `+ copy` pair per file.
 fn preview_text(plan: &[CopyItem], manifest: &Manifest, output_rel: &str) -> String {
@@ -2422,95 +2873,40 @@ impl Tool for OrganizeFiles {
                 "capped at {ORGANIZE_MAX_FILES} file(s); the rest of the folder was not scanned"
             ));
         }
-        let report = run_naming(ctx, &ctx.workspace, &mut manifest, batch_size, concurrency).await?;
-        notes.extend(report.notes.clone());
-        let invalid = finalize_names(&mut manifest);
-        if invalid > 0 {
-            notes.push(format!(
-                "{invalid} generated name(s) failed validation and were replaced by the original filename"
-            ));
-        }
-        // The model decides projects and years from the final filenames only,
-        // so this call runs after naming has settled every name.
-        if ops.folders && group_by == GroupBy::Project {
-            emit_progress(
-                ctx,
-                "Grouping into projects & years",
-                0,
-                0,
-                format!("Asking the model to group {total_files} final filenames into projects, years and General"),
-                "step",
-            );
-            match model_projects(ctx, &manifest).await {
-                ProjectOutcome::Plan(plan) => {
-                    let mut proj_counts: BTreeMap<String, usize> = BTreeMap::new();
-                    for name in plan.projects.values() {
-                        *proj_counts.entry(name.clone()).or_insert(0) += 1;
-                    }
-                    let mut year_counts: BTreeMap<String, usize> = BTreeMap::new();
-                    for year in plan.years.values() {
-                        *year_counts.entry(year.clone()).or_insert(0) += 1;
-                    }
-                    let general = manifest
-                        .files
-                        .iter()
-                        .filter(|file| !plan.projects.contains_key(&file.id) && !plan.years.contains_key(&file.id))
-                        .count();
-                    emit_progress(
-                        ctx,
-                        "Grouping into projects & years",
-                        proj_counts.len() + year_counts.len(),
-                        proj_counts.len() + year_counts.len(),
-                        format!(
-                            "Model decided {} projects and {} year folders; {} files belong to General",
-                            proj_counts.len(),
-                            year_counts.len(),
-                            general
-                        ),
-                        "step",
-                    );
-                    let mut projects_sorted: Vec<(&String, &usize)> = proj_counts.iter().collect();
-                    projects_sorted.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
-                    for (name, count) in projects_sorted {
-                        emit_progress(
-                            ctx,
-                            "Grouping into projects & years",
-                            proj_counts.len() + year_counts.len(),
-                            proj_counts.len() + year_counts.len(),
-                            format!("Project \"{name}\": {count} files -> Projects/{name}/<FORMAT>/"),
-                            "info",
-                        );
-                    }
-                    for (year, count) in &year_counts {
-                        emit_progress(
-                            ctx,
-                            "Grouping into projects & years",
-                            proj_counts.len() + year_counts.len(),
-                            proj_counts.len() + year_counts.len(),
-                            format!("Year {year}: {count} files -> By Year/{year}/<FORMAT>/"),
-                            "info",
-                        );
-                    }
-                    project_plan = plan;
-                }
-                ProjectOutcome::Unavailable => {
-                    notes.push("no model attached: no project or year folders were created; every file goes to General by extension".to_string());
-                    emit_progress(ctx, "Grouping into projects & years", 0, 0, "No model attached: placing everything in General by format", "warn");
-                }
-                ProjectOutcome::Failed(err) => {
-                    notes.push(format!("project and year grouping failed ({err}); every file goes to General by extension"));
-                    emit_progress(ctx, "Grouping into projects & years", 0, 0, format!("Grouping failed ({err}); placing files in General by format"), "warn");
-                }
-            }
-        }
-        let _ = save_manifest(&ctx.workspace, &mut manifest);
-
-        let plan = build_plan(&ctx.workspace, &target, &output, &scan, &manifest, &folders, &project_plan);
         let output_rel = rel_slash(&output, &ctx.workspace);
-        let named_count = plan.iter().filter(|item| item.new_name.is_some()).count();
-        let preview = preview_text(&plan, &manifest, &output_rel);
 
         if dry_run {
+            let report = run_naming(ctx, &ctx.workspace, &mut manifest, batch_size, concurrency, None).await?;
+            notes.extend(report.notes.clone());
+            let invalid = finalize_names(&mut manifest);
+            if invalid > 0 {
+                notes.push(format!(
+                    "{invalid} generated name(s) failed validation and were replaced by the original filename"
+                ));
+            }
+            if ops.folders && group_by == GroupBy::Project {
+                emit_progress(
+                    ctx,
+                    "Grouping into projects & years",
+                    0,
+                    0,
+                    format!("Asking the model to group {total_files} final filenames into projects, years and General"),
+                    "step",
+                );
+                match model_projects(ctx, &manifest).await {
+                    ProjectOutcome::Plan(plan) => project_plan = plan,
+                    ProjectOutcome::Unavailable => {
+                        notes.push("no model attached: no project or year folders were created; every file goes to General by extension".to_string());
+                    }
+                    ProjectOutcome::Failed(err) => {
+                        notes.push(format!("project and year grouping failed ({err}); every file goes to General by extension"));
+                    }
+                }
+            }
+            let _ = save_manifest(&ctx.workspace, &mut manifest);
+            let plan = build_plan(&ctx.workspace, &target, &output, &scan, &manifest, &folders, &project_plan);
+            let named_count = plan.iter().filter(|item| item.new_name.is_some()).count();
+            let preview = preview_text(&plan, &manifest, &output_rel);
             emit_progress(
                 ctx,
                 "Dry run preview ready",
@@ -2531,175 +2927,97 @@ impl Tool for OrganizeFiles {
                 ),
             ));
         }
-        if plan.is_empty() {
-            let _ = write_last_record(&ctx.workspace, "apply", &[], &output_rel, &[]);
-            return Ok(ToolOutput::text(
-                format!("Nothing to copy: every file in {} vanished since scanning.", scan.root_rel),
-                String::new(),
-            ));
-        }
 
-        let by_id: HashMap<usize, &ManifestFile> = manifest.files.iter().map(|file| (file.id, file)).collect();
-        let mut done: Vec<CopyItem> = Vec::new();
-        let mut failed: Vec<String> = Vec::new();
-        let mut folders_created: HashSet<String> = HashSet::new();
-        let mut cancelled = false;
-        let copy_total = plan.len();
+        // Live run: place each chunk in the background while the model names
+        // the next one, so `output` changes on disk one file at a time.
+        let pace_ms = args
+            .get("pace_ms")
+            .and_then(Value::as_u64)
+            .unwrap_or(if ctx.transport.is_some() { ORGANIZE_PLACE_PACE_MS } else { 0 })
+            .clamp(0, ORGANIZE_PLACE_PACE_MAX_MS);
+        let worker_by_id: HashMap<usize, ManifestFile> = manifest
+            .files
+            .iter()
+            .cloned()
+            .map(|file| (file.id, file))
+            .collect();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let worker = spawn_placement_worker(
+            ctx.workspace.clone(),
+            ctx.transport.clone(),
+            ctx.cancel.clone(),
+            worker_by_id,
+            total_files,
+            output_rel.clone(),
+            pace_ms,
+            rx,
+        );
         emit_progress(
             ctx,
-            "Placing & verifying copies",
+            "Naming files",
             0,
-            copy_total,
-            format!(
-                "Layout planned — placing {copy_total} verified copies into {output_rel} ({named_count} with new names). Originals stay untouched."
-            ),
-            "step",
+            total_files,
+            if pace_ms > 0 {
+                format!("Copies land in {output_rel} one file at a time as each batch finishes naming (originals untouched)")
+            } else {
+                format!("Placing copies into {output_rel} one by one as each batch finishes naming (originals untouched)")
+            },
+            "info",
         );
-        let mut seen_copy_dirs: HashSet<String> = HashSet::new();
-        let mut last_copy_emit = std::time::Instant::now() - std::time::Duration::from_millis(500);
-
-        for (copy_index, item) in plan.iter().enumerate() {
-            if ctx.cancel.is_cancelled() {
-                cancelled = true;
-                break;
-            }
-            let Ok(from_check) = sandbox::resolve_workspace(&ctx.workspace, &item.from_rel) else {
-                failed.push(format!("{}: outside workspace", item.from_rel));
-                continue;
-            };
-            let Ok(to_check) = sandbox::resolve_workspace(&ctx.workspace, &item.to_rel) else {
-                failed.push(format!("{}: destination outside workspace", item.from_rel));
-                continue;
-            };
-            if !from_check.is_file() {
-                failed.push(format!("{}: source file is missing", item.from_rel));
-                continue;
-            }
-            if let Some(source) = by_id.get(&item.id) {
-                if !source_unchanged(source, &from_check) {
-                    failed.push(format!("{}: source changed since scanning; not copied", item.from_rel));
-                    continue;
-                }
-            }
-            // Record every directory level this call creates, so undo can
-            // remove nested folders too.
-            let mut missing_dirs: Vec<PathBuf> = Vec::new();
-            let mut cursor = to_check.parent().map(Path::to_path_buf).unwrap_or_else(|| ctx.workspace.clone());
-            while cursor.starts_with(&ctx.workspace) && !cursor.exists() {
-                missing_dirs.push(cursor.clone());
-                match cursor.parent() {
-                    Some(up) if up != cursor => cursor = up.to_path_buf(),
-                    _ => break,
-                }
-            }
-            if let Some(parent) = to_check.parent() {
-                if let Err(err) = std::fs::create_dir_all(parent) {
-                    failed.push(format!("{}: could not create {}: {err}", item.from_rel, item.to_rel));
-                    continue;
-                }
-            }
-            for dir in missing_dirs {
-                if let Ok(rel) = dir.strip_prefix(&ctx.workspace) {
-                    folders_created.insert(rel.to_string_lossy().replace('\\', "/"));
-                }
-            }
-            // Never overwrite: if the destination appeared since planning, pick a new name.
-            let mut destination = to_check.clone();
-            if destination.exists() {
-                let stem = destination
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().to_string())
-                    .unwrap_or_else(|| "File".into());
-                let ext = destination.extension().map(|e| e.to_string_lossy().to_string());
-                let mut n = 2usize;
-                loop {
-                    let name = match &ext {
-                        Some(e) => format!("{stem} ({n}).{e}"),
-                        None => format!("{stem} ({n})"),
-                    };
-                    let candidate = destination.parent().unwrap_or(&ctx.workspace).join(name);
-                    if !candidate.exists() {
-                        destination = candidate;
-                        break;
-                    }
-                    n += 1;
-                }
-            }
-            match std::fs::copy(&from_check, &destination) {
-                Ok(_) => {
-                    let verified = same_contents(&from_check, &destination).unwrap_or(false);
-                    if verified {
-                        let mut copied = item.clone();
-                        copied.to_rel = rel_slash(&destination, &ctx.workspace);
-                        let copy_line = format!(
-                            "{}  ->  {}",
-                            clip_chars(
-                                Path::new(&item.from_rel)
-                                    .file_name()
-                                    .map(|name| name.to_string_lossy().to_string())
-                                    .unwrap_or_else(|| item.from_rel.clone())
-                                    .as_str(),
-                                40,
-                            ),
-                            clip_chars(&copied.to_rel, 78)
-                        );
-                        let new_folder = Path::new(&copied.to_rel)
-                            .parent()
-                            .and_then(|parent| {
-                                let key = rel_slash(parent, &ctx.workspace);
-                                if seen_copy_dirs.insert(key.clone()) {
-                                    Some(format!("New folder: {key}/"))
-                                } else {
-                                    None
-                                }
-                            });
-                        let count_now = done.len() + 1;
-                        done.push(copied);
-                        let due = last_copy_emit.elapsed().as_millis() >= 140
-                            || copy_index + 1 == copy_total;
-                        if let Some(folder_line) = new_folder {
-                            emit_progress(
-                                ctx,
-                                "Placing & verifying copies",
-                                count_now,
-                                copy_total,
-                                folder_line,
-                                "info",
-                            );
-                            last_copy_emit = std::time::Instant::now();
-                        } else if due {
-                            emit_progress(
-                                ctx,
-                                "Placing & verifying copies",
-                                count_now,
-                                copy_total,
-                                copy_line,
-                                "copy",
-                            );
-                            last_copy_emit = std::time::Instant::now();
-                        }
-                    } else {
-                        let _ = std::fs::remove_file(&destination);
-                        failed.push(format!("{}: copy verification failed (content differs); copy removed", item.from_rel));
-                    }
-                }
-                Err(err) => failed.push(format!("{}: copy failed: {err}", item.from_rel)),
-            }
+        let mut placer = InterleavedPlacer {
+            workspace: ctx.workspace.clone(),
+            target: target.clone(),
+            output: output.clone(),
+            ops,
+            group_by,
+            folders,
+            project_plan: ProjectPlan::default(),
+            project_notice_done: false,
+            reserved: HashSet::new(),
+            tx,
+            planned: 0,
+            invalid_names: 0,
+            notes: Vec::new(),
+        };
+        let naming_result =
+            run_naming(ctx, &ctx.workspace, &mut manifest, batch_size, concurrency, Some(&mut placer)).await;
+        let planned_total = placer.planned;
+        let invalid = placer.invalid_names;
+        notes.extend(std::mem::take(&mut placer.notes));
+        drop(placer); // closes the channel so the worker drains queued copies
+        let placed = worker.await.unwrap_or_default();
+        if invalid > 0 {
+            notes.push(format!(
+                "{invalid} generated name(s) failed validation and were replaced by the original filename"
+            ));
         }
+        let _ = save_manifest(&ctx.workspace, &mut manifest);
 
+        let cancelled = matches!(naming_result, Err(ToolError::Cancelled))
+            || placed.cancelled
+            || ctx.cancel.is_cancelled();
+        let done = placed.done;
+        let failed = placed.failed;
         let manifest_rel = if done.is_empty() {
             let _ = write_last_record(&ctx.workspace, "apply", &[], &output_rel, &[]);
             String::new()
         } else {
-            match write_copy_manifest(&ctx.workspace, &done, &folders_created, &output_rel) {
+            match write_copy_manifest(&ctx.workspace, &done, &placed.folders_created, &output_rel) {
                 Ok(rel) => rel,
                 Err(err) => format!("WARNING: {err} (copies were made but no undo file was written)"),
             }
         };
 
+        if cancelled {
+            return Err(ToolError::Cancelled);
+        }
+        let report = naming_result?;
+        notes.extend(report.notes.clone());
+
         let elapsed_ms = started.elapsed().as_millis();
         let copied_named = done.iter().filter(|item| item.new_name.is_some()).count();
         let copied_kept = done.len() - copied_named;
+        let by_id: HashMap<usize, &ManifestFile> = manifest.files.iter().map(|file| (file.id, file)).collect();
         let to_paths: Vec<String> = done.iter().map(|item| item.to_rel.clone()).collect();
         let project_layout = ops.folders && group_by == GroupBy::Project;
         let folder_lines: Vec<String> = if project_layout {
@@ -2742,9 +3060,8 @@ impl Tool for OrganizeFiles {
             ));
         }
         let summary = format!(
-            "{} {} file(s) into {output_rel} in {} ms: {copied_named} copied with new names, {copied_kept} copied with original names, {} failed. Originals were not modified. Undo with organize_files {{\"undo\": true}}{}",
-            if cancelled { "Stopped early and copied" } else { "Organized" },
-            plan.len(),
+            "Organized {} file(s) into {output_rel} in {} ms: {copied_named} copied with new names, {copied_kept} copied with original names, {} failed. Originals were not modified. Undo with organize_files {{\"undo\": true}}{}",
+            planned_total,
             elapsed_ms,
             failed.len(),
             if manifest_rel.is_empty() { " (no copies to undo)".to_string() } else { format!(" (manifest {manifest_rel})") },
@@ -2768,10 +3085,9 @@ impl Tool for OrganizeFiles {
             ctx,
             "Placing & verifying copies",
             done.len(),
-            copy_total,
+            planned_total,
             format!(
-                "{} in {:.1}s: {} copies verified ({copied_named} new names, {copied_kept} original names), {} failed.",
-                if cancelled { "Stopped early" } else { "Done" },
+                "Done in {:.1}s: {} copies verified on disk ({copied_named} new names, {copied_kept} original names), {} failed.",
                 started.elapsed().as_secs_f64(),
                 done.len(),
                 failed.len(),
@@ -2779,10 +3095,9 @@ impl Tool for OrganizeFiles {
             "step",
         );
         content.push_str(&format!(
-            "\nPreview (first {}):\n{}{}",
+            "\nPreview (first {}):\n{}",
             ORGANIZE_PREVIEW_ROWS.min(done.len()),
             sample,
-            if cancelled { "\nStopped early on request; copies already made are listed above.\n" } else { "" }
         ));
         Ok(ToolOutput::text(summary, content))
     }
@@ -3499,6 +3814,34 @@ mod tests {
     }
 
     #[test]
+    fn adaptive_pace_spreads_a_chunk_across_the_naming_interval() {
+        let items: Vec<CopyItem> = (0..40)
+            .map(|i| CopyItem {
+                id: i,
+                from_rel: format!("in{i}.txt"),
+                to_rel: format!("organized/Other/in{i}.txt"),
+                bytes: 1,
+                new_name: None,
+                ground: Vec::new(),
+            })
+            .collect();
+        let mut queue = std::collections::VecDeque::new();
+        let mut last = None;
+        let mut pace = 250u64;
+        let t0 = std::time::Instant::now();
+        accept_chunk(&mut queue, &mut last, &mut pace, 250, items.clone(), t0);
+        assert_eq!(pace, 250, "first chunk keeps the base pace");
+        accept_chunk(&mut queue, &mut last, &mut pace, 250, items.clone(), t0 + std::time::Duration::from_millis(24_000));
+        assert_eq!(pace, 600, "40 files over a 24s naming interval -> 600ms per file");
+        accept_chunk(&mut queue, &mut last, &mut pace, 250, items.clone(), t0 + std::time::Duration::from_millis(24_000 + 120_000));
+        assert_eq!(pace, ORGANIZE_PLACE_PACE_CEIL_MS, "very slow naming is capped");
+        let mut zero_pace = 0u64;
+        accept_chunk(&mut queue, &mut last, &mut zero_pace, 0, items, t0 + std::time::Duration::from_millis(200_000));
+        assert_eq!(zero_pace, 0, "base pace 0 (tests/scripts) stays at full speed");
+        assert_eq!(queue.len(), 160);
+    }
+
+    #[test]
     fn format_folders_and_years_come_from_names() {
         assert_eq!(format_folder(".pdf"), "PDF");
         assert_eq!(format_folder("docx"), "DOCX");
@@ -3805,5 +4148,89 @@ mod tests {
         assert!(res.is_err(), "outside path refused");
         let _ = std::fs::remove_dir_all(&root);
         let _ = std::fs::remove_dir_all(&outside);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn files_land_on_disk_one_by_one_while_next_batch_is_being_named() {
+        let root = fixture();
+        for i in 1..=6 {
+            std::fs::write(
+                root.join(format!("untitled ({i}).md")),
+                format!("# Harbour Lantern Plan {i}\n\nnote {i}\n"),
+            )
+            .unwrap();
+        }
+        let organized = root.join("organized");
+        let organized_for_cb = organized.clone();
+        let found_early = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flag = found_early.clone();
+        let call_no = std::sync::atomic::AtomicUsize::new(0);
+        let engine = NamingEngine::new(move |user| {
+            if call_no.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 == 2 {
+                // Batch 2 is now being named: batch 1's copies must already be
+                // appearing in `organized` on disk before this call returns.
+                for _ in 0..300 {
+                    if walk_all(&organized_for_cb).len() >= 2 {
+                        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+            }
+            reply_from_content(user)
+        });
+        let out = OrganizeFiles
+            .execute(
+                &ctx_with_model(&root, engine.clone()),
+                json!({"path": ".", "batch_size": 2, "pace_ms": 15}),
+            )
+            .await
+            .unwrap();
+        assert!(
+            found_early.load(std::sync::atomic::Ordering::SeqCst),
+            "batch 1 files must be on disk while batch 2 is still being named"
+        );
+        assert_eq!(engine.calls().len(), 3);
+        assert_eq!(walk_all(&organized).len(), 6);
+        assert!(out.summary.contains("6 file(s) into organized"), "{}", out.summary);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mid_run_cancel_keeps_placed_batches_and_undo_removes_them() {
+        let root = fixture();
+        for i in 1..=6 {
+            std::fs::write(
+                root.join(format!("untitled ({i}).md")),
+                format!("# Harbour Lantern Plan {i}\n\nnote {i}\n"),
+            )
+            .unwrap();
+        }
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let token = cancel.clone();
+        let call_no = std::sync::atomic::AtomicUsize::new(0);
+        let engine = NamingEngine::new(move |user| {
+            if call_no.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1 == 2 {
+                // Give the background worker a moment to place batch 1, then
+                // cancel during batch 2's model call.
+                std::thread::sleep(std::time::Duration::from_millis(150));
+                token.cancel();
+            }
+            reply_from_content(user)
+        });
+        let mut context = ctx_with_model(&root, engine);
+        context.cancel = cancel;
+        let result = OrganizeFiles
+            .execute(&context, json!({"path": ".", "batch_size": 2, "pace_ms": 10}))
+            .await;
+        assert!(matches!(result, Err(ToolError::Cancelled)), "{result:?}");
+        let placed_mid = walk_all(&root.join("organized")).len();
+        assert!(placed_mid >= 2, "batch 1 stayed on disk after cancel, got {placed_mid}");
+        assert!(placed_mid < 6, "cancel stopped placement early, got {placed_mid}");
+
+        let undo = OrganizeFiles.execute(&ctx(&root), json!({"undo": true})).await.unwrap();
+        assert!(!root.join("organized").exists(), "undo removes partial copies and folders: {undo:?}");
+        assert_eq!(std::fs::read_dir(&root).unwrap().filter(|e| e.as_ref().unwrap().path().is_file()).count(), 6);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

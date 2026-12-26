@@ -469,6 +469,15 @@ pub const ORGANIZE_NAME_MAX_TOKENS: usize = 24;
 /// Model requests one naming run sends at a time. The local engine serves one
 /// sequence, so competing requests queue instead of speeding anything up.
 pub const ORGANIZE_NAME_CONCURRENCY: usize = 1;
+/// Minimum pause between files the placement worker copies during a live run
+/// with a transport attached (0 in tests and scripts), so the output folder
+/// fills one file at a time.
+pub const ORGANIZE_PLACE_PACE_MS: u64 = 250;
+/// Upper bound a `pace_ms` argument may ask for (5 s).
+pub const ORGANIZE_PLACE_PACE_MAX_MS: u64 = 5_000;
+/// Cap on the adaptive per-file pause, so a slow naming batch cannot stall
+/// placement (1.5 s).
+pub const ORGANIZE_PLACE_PACE_CEIL_MS: u64 = 1_500;
 
 /// How many separate tasks one request may name.
 ///

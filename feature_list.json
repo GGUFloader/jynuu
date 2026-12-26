@@ -771,7 +771,7 @@
     "feat-model-lifecycle"
    ],
    "status": "done",
-   "evidence": "organize tests 29 passed; agent --lib 1143, UI 101 passed; real Qwen4 35B run copy-v4 306.6 s, 1 organize_files call, 500/500 originals intact. Live ToolProgress streaming of scan, naming batches/renames/JSON tail, project grouping and copies verified via Playwright WASM replay; desktop rebuilt 2026-12-25."
+   "evidence": "organize_files group_by 'project' (aliases projects/smart): per-chunk model_projects_for_files over final filenames only (no content) with known_projects reuse; parse_project_plan validates names/years only, project_dir_for adds Projects/<Project>/<EXT>/, By Year/<YYYY>/<EXT>/, General/<EXT>/, no static project/year decision. Interleaved naming+placement: run_naming/InterleavedPlacer enqueue each chunk to spawn_placement_worker (place_one, ORGANIZE_PLACE_PACE_MS 250 live / 0 tests, adaptive to naming interval <=1500, pace_ms arg not in schema) so organized/ fills one file at a time throughout naming; undo snapshot every 25 copies; cancel keeps placed batches undoable. Tests: cargo test -p jynuu-agent --lib organize 32 passed; jynuu-agent --lib 1146 passed; cd ui && cargo test 102 passed; Playwright WASM replay passed; prompt-budget tests passed."
   },
   {
    "id": "feat-project-organize",

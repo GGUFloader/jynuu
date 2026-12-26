@@ -18,6 +18,11 @@ Shipped state:
   `.deb`/`.rpm`/`.AppImage`; `ui/dist` is a Tauri resource
   (`AppConfig::adopt_ui_dist`).
 - Launch assets: `website/` (GitHub Pages); `reel/` 60 s reel + pain short.
+- Text only: photo/video/voice media support was built on 2026-12-25 and then
+  dropped by user request (extra weights made the app heavy and confusing).
+
+- Engine: llama.cpp only. The Basalt demo engine (`crates/jynuu-basalt`,
+  `JYNUU_BASALT=1`) was removed on 2026-12-26 by user request.
 
 ### Bulk file organization for messy folders (2026-12-24, copy-based)
 
@@ -47,10 +52,9 @@ Shipped state:
   `organize.rs` inner calls run `chat_stream` via `chat_stream_reporting` (same
   prompts/parsing) and stream scan stats, messy examples, batch start/end with
   rename pairs and timing, retries, project/year decisions and copy/folder
-  progress. UI: `RowKind::Activity` + `components/activity.rs` live card (bar,
-  scrolling log, JSON tail, compact done card) under the step header, kept
-  after the tool result. Verified: agent --lib 1143, UI 101 passed, `ui/dist`
-  and desktop/server debug binaries rebuilt; Playwright WASM replay passed.
+  progress. UI: `RowKind::Activity` + `components/activity.rs` live card under
+  the step header, kept after the tool result. Verified: agent --lib 1143,
+  UI 101 passed; binaries rebuilt; Playwright WASM replay passed.
 
 ### Project-aware layout (2026-12-24)
 
@@ -76,25 +80,15 @@ Shipped state:
 
 ### Writing panel code preview (2026-12-24)
 
-- `ui/src/markdown.rs`: `code_panel_html(info, code)` renders the labelled
-  `.code-panel` for non-Markdown text; `pretty_json_lenient` indents JSON
-  (including partial streams) keeping key order and string contents; fenced
-  ```json blocks in replies/thoughts are indented too. `writing.rs` and
-  `plan.rs` render the live "Writing" / "Drafting plan" previews through the
-  code panel (language from the target extension, JSON for `the call`/`the
-  plan`); CSS gives `.code-panel pre` shared styles and wraps long lines.
-  Tests: `cd ui && cargo test` 92 passed; `trunk build --release` success.
+- `ui/src/markdown.rs` `code_panel_html`, `pretty_json_lenient`; live previews
+  in `writing.rs`/`plan.rs`. UI 92 passed.
 
 ### Answer-only transcript (2026-12-24)
 
-- The run report (`Done: N/M (verified ...)`, task digests, contract,
-  verification, `Final status`) is no longer appended to the reply or emitted
-  as a notice: `RunResult.report` keeps it for the run state and diagnostics,
-  `RunResult.text` is the model's answer. `turn.rs` / `agent.rs` updated.
+- Run report no longer appended to the reply: `RunResult.report` keeps it for
+  diagnostics, `RunResult.text` is the answer (`turn.rs`/`agent.rs`).
 - `ui/src/store.rs`: `is_run_report` / `strip_run_report` hide report notices
-  and strip a stored report tail from old assistant messages, so existing
-  transcripts read cleanly too. Tests: UI 95 passed, `jynuu-agent --lib` 1142
-  passed; desktop rebuilt and restarted.
+  and strip stored tails. Tests: UI 95 passed, agent 1142 passed.
 
 ### Tool rows like an editor's timeline (2026-12-24)
 

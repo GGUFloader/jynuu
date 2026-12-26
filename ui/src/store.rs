@@ -1233,27 +1233,43 @@ impl Store {
                     if let Some(index) = open_index {
                         if let Entry::Row(row) = &mut live.stream[index].entry {
                             if let Some(feed) = row.activity.as_mut() {
-                                if feed.stage != stage {
-                                    feed.stage = stage.clone();
-                                    feed.tail.clear();
-                                    feed.tokens = 0;
-                                }
-                                feed.done = done;
-                                feed.total = total;
-                                if let Some(text) = tail {
-                                    feed.tail = text;
-                                }
-                                if let Some(count) = tokens {
-                                    feed.tokens = count;
-                                }
-                                if !line.trim().is_empty() {
+                                // Naming and background placement run in parallel:
+                                // copy/folder lines append to the log only, while
+                                // `step` events move the stage header and stream
+                                // events update the live JSON tail.
+                                let is_stage_event = kind.as_deref() == Some("step");
+                                if is_stage_event {
+                                    if feed.stage != stage {
+                                        feed.stage = stage.clone();
+                                        feed.tail.clear();
+                                        feed.tokens = 0;
+                                    }
+                                    feed.done = done;
+                                    feed.total = total;
+                                    row.content = stage;
+                                    if !line.trim().is_empty() {
+                                        feed.push_line(
+                                            kind.as_deref().unwrap_or("info"),
+                                            &line,
+                                        );
+                                    }
+                                } else if !line.trim().is_empty() {
                                     feed.push_line(
                                         kind.as_deref().unwrap_or("info"),
                                         &line,
                                     );
                                 }
+                                if let Some(text) = tail {
+                                    feed.tail = text;
+                                    if let Some(count) = tokens {
+                                        feed.tokens = count;
+                                    }
+                                    if total > 0 && !is_stage_event {
+                                        feed.done = done;
+                                        feed.total = total;
+                                    }
+                                }
                             }
-                            row.content = stage;
                         }
                     } else {
                         let mut row = Row::new(RowKind::Activity, &stage);
@@ -2069,6 +2085,70 @@ mod tests {
                 Entry::Row(row) if row.kind == RowKind::Activity
                     && row.activity.as_ref().is_some_and(|f| f.finished && f.tail.is_empty())
             )));
+        });
+    }
+
+    #[test]
+    fn concurrent_copy_lines_do_not_bounce_naming_stage_or_clear_its_json_tail() {
+        let store = Store::new();
+        store.apply(ServerEvent::ToolProgress {
+            step: Some(1),
+            tool: "organize_files".into(),
+            stage: "Naming batch 1 of 13".into(),
+            done: 0,
+            total: 500,
+            line: "Batch 1 started".into(),
+            kind: Some("step".into()),
+            tail: None,
+            tokens: None,
+        });
+        store.apply(ServerEvent::ToolProgress {
+            step: Some(1),
+            tool: "organize_files".into(),
+            stage: "Naming batch 1 of 13".into(),
+            done: 12,
+            total: 500,
+            line: String::new(),
+            kind: None,
+            tail: Some("{\"results\":[{\"id\":1".into()),
+            tokens: Some(80),
+        });
+        store.apply(ServerEvent::ToolProgress {
+            step: Some(1),
+            tool: "organize_files".into(),
+            stage: "Placing & verifying copies".into(),
+            done: 1,
+            total: 500,
+            line: "New folder: organized/Documents/".into(),
+            kind: Some("info".into()),
+            tail: None,
+            tokens: None,
+        });
+        store.apply(ServerEvent::ToolProgress {
+            step: Some(1),
+            tool: "organize_files".into(),
+            stage: "Placing & verifying copies".into(),
+            done: 1,
+            total: 500,
+            line: "a.txt  ->  organized/Documents/A.txt".into(),
+            kind: Some("copy".into()),
+            tail: None,
+            tokens: None,
+        });
+        store.live.with(|live| {
+            let feed = live
+                .stream
+                .iter()
+                .find_map(|entry| match &entry.entry {
+                    Entry::Row(row) => row.activity.as_ref(),
+                    _ => None,
+                })
+                .expect("activity card");
+            assert_eq!(feed.stage, "Naming batch 1 of 13", "copy log does not move stage header");
+            assert_eq!(feed.done, 12, "copy log does not overwrite naming counter");
+            assert_eq!(feed.tail, "{\"results\":[{\"id\":1", "copy log keeps live naming tail");
+            assert_eq!(feed.tokens, 80);
+            assert_eq!(feed.lines.len(), 3);
         });
     }
 

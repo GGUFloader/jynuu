@@ -3,8 +3,9 @@
 
 use crate::api;
 use crate::components::app::reload_files;
-use crate::store::Store;
+use crate::store::{Entry, Store};
 use leptos::prelude::*;
+use std::time::Duration;
 use wasm_bindgen_futures::spawn_local;
 
 #[component]
@@ -21,6 +22,54 @@ pub fn FilesPanel() -> impl IntoView {
             spawn_local(async move { reload_files(store, String::new()).await });
         }
         path
+    });
+
+    // While `organize_files` is running, copies land in `organized/` one by
+    // one. Refresh the visible folder periodically so the tree itself shows
+    // folders and files arriving, and once more right after it finishes.
+    let was_organizing = RwSignal::new(false);
+    let refreshing = RwSignal::new(false);
+    let interval = set_interval_with_handle(
+        move || {
+            let organizing = store.live.with(|live| {
+                live.active
+                    && live.stream.iter().any(|entry| {
+                        matches!(
+                            &entry.entry,
+                            Entry::Row(row)
+                                if row.tool.as_deref() == Some("organize_files")
+                                    && row.activity.as_ref().is_some_and(|feed| !feed.finished)
+                        )
+                    })
+            });
+            let finished_now = was_organizing.get_untracked() && !organizing;
+            was_organizing.set(organizing);
+            if (organizing || finished_now) && !refreshing.get_untracked() {
+                let path = files.with_untracked(|view| view.path.clone());
+                refreshing.set(true);
+                spawn_local(async move {
+                    let encoded = js_sys::encode_uri_component(&path);
+                    let url = if path.is_empty() {
+                        "/api/files".to_string()
+                    } else {
+                        format!("/api/files?path={encoded}")
+                    };
+                    if let Ok(view) = api::get::<crate::store::FilesView>(&url).await {
+                        if files.with_untracked(|current| current.path.clone()) == path {
+                            store.files.set(view);
+                        }
+                    }
+                    refreshing.set(false);
+                });
+            }
+        },
+        Duration::from_millis(800),
+    )
+    .ok();
+    on_cleanup(move || {
+        if let Some(handle) = interval {
+            handle.clear();
+        }
     });
 
     let current = move || files.with(|view| view.path.clone());

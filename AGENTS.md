@@ -136,8 +136,7 @@ paths, `llama-gguf-split.exe`); it is not a brand token.
   second engine, and a job the controller has not decided yet is not a job the
   scheduler may run.
 - A step may name `STEP_<n>.result` as a parameter's value: the whole result of
-  an earlier finished step, substituted when the step runs (`bindings`). It is
-  how a plan names text an earlier step produced before the anchor exists.
+  an earlier finished step, substituted when the step runs (`bindings`).
 - Evidence is scoped to the node: a call inside a task sees that task's results,
   the results its parameters name, every failure from any task, and one digest
   line per other task (`context::scope_of`). The masking window moves only at a
@@ -289,6 +288,5 @@ Before ending, so the next session starts clean and restartable:
 - Prefer a test that states the rule over a comment that describes it.
 - Write in the project's voice: plain declarative comments that say why the code
   is shaped this way, not what each line does.
-- `docs/` is the documentation set: `ARCHITECTURE.md`, `AGENT.md`, `UI.md`,
-  `PROTOCOL.md`, `DEVELOPMENT.md`, indexed by `docs/README.md`. When behaviour
-  changes, update the page that describes it in the same change.
+- `docs/` is the documentation set, indexed by `docs/README.md`. When
+  behaviour changes, update the page that describes it in the same change.

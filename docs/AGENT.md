@@ -178,7 +178,45 @@ folds `ToolProgress` into one `RowKind::Activity` row per open tool (kept open
 until `ProgressToolResult`, `AgentStopped` or `MessageComplete`), drawn by
 `ui/src/components/activity.rs` under the step header: progress bar, auto-scrolling
 action log, live indented JSON preview while generating, and a compact completed
-card after the result.
+card after the result. `store.rs` treats `kind == "step"` events as header
+updates (stage, counters, clearing a stale tail when the stage changes), appends
+`copy`/`rename`/`info`/`warn` lines to the log without bouncing the header or
+clearing the JSON tail, and lets `tail: Some` events update the live tail and
+naming counter (`total > 0`).
+
+Placement is pipelined with naming so the output folder changes on disk one
+file at a time throughout a run instead of bursting at the end. A live (non
+dry-run) call spawns `spawn_placement_worker` before `run_naming` and passes an
+`InterleavedPlacer` into it. `run_naming` walks every batch chunk in manifest
+order (pre-named and binary chunks included): a chunk that needs naming is
+named and saved to the manifest, a `Cancelled` check stops before enqueueing if
+the user cancelled, then `InterleavedPlacer::enqueue_chunk` runs
+`finalize_names`, per-chunk `model_projects_for_files` for `group_by: project`
+(with a `known_projects` suffix only when non-empty, so the first prompt stays
+byte-identical) and `build_plan_items` over the chunk's files using one shared
+`reserved` name set. The planned `CopyItem`s go over an unbounded channel to
+the worker, which places each with `place_one` (sandbox checks,
+`source_unchanged`, never overwrite, byte verify), emits `New folder:` /
+`[n/total on disk] old -> organized/...` lines, writes a `last.json` undo
+snapshot every 25 copies, and stops immediately on `cancel` (`tokio::select!`).
+Placement overlaps the next naming request, so pacing adds no wall-clock time
+when naming is slower. `pace_ms` defaults to `ORGANIZE_PLACE_PACE_MS` (250) when
+a transport is attached and 0 otherwise (tests/scripts); it is read from args
+(clamped to `ORGANIZE_PLACE_PACE_MAX_MS`, 5 s) but deliberately not listed in
+`schema().properties` so the planner catalog prompt stays byte-identical. Chunks
+carry their enqueue timestamp: the worker spaces each file of a chunk by the
+observed naming interval divided by the chunk size, clamped to
+`pace_ms..=ORGANIZE_PLACE_PACE_CEIL_MS` (1.5 s), so placement lasts until the
+next batch arrives and the folder changes continuously; once the channel closes
+it drops back to `pace_ms` to finish the last chunk. After
+naming ends, the channel closes, the worker's cumulative `done`/`failed`/
+`folders_created` feed the same summary, content, undo manifest and
+`ProjectSummary` output as before; a cancelled run still writes the undo
+manifest for placed copies before returning `Cancelled`. `ui/src/components/files.rs`
+refreshes the visible folder every 800 ms while an `organize_files` activity
+feed is open (and once when it finishes), so the Files tree itself shows new
+folders and files arriving. `dry_run` keeps the whole-manifest `model_projects`
++ `build_plan` preview path.
 
 The workflow is manifest-driven. `scan` lists the target folder (hidden files
 and scratch dirs `.jynuu`, `_backups`, `.git`, `target`, `node_modules`
