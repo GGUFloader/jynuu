@@ -74,3 +74,6 @@ GEMINI.local.md
 /tmp-shots/
 /.tmp-shots/
 /chrome-launch.bat
+
+# Local recording / messy-folder test fixtures
+/messy_files_500/

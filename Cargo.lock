@@ -2388,7 +2388,7 @@ dependencies = [
 
 [[package]]
 name = "jynuu-agent"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2417,7 +2417,7 @@ dependencies = [
 
 [[package]]
 name = "jynuu-api"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -2449,7 +2449,7 @@ dependencies = [
 
 [[package]]
 name = "jynuu-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dirs",
  "regex",
@@ -2461,7 +2461,7 @@ dependencies = [
 
 [[package]]
 name = "jynuu-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "jynuu-api",
@@ -2480,7 +2480,7 @@ dependencies = [
 
 [[package]]
 name = "jynuu-llm"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -2498,7 +2498,7 @@ dependencies = [
 
 [[package]]
 name = "jynuu-office"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "flate2",
  "quick-xml 0.37.5",
@@ -2509,7 +2509,7 @@ dependencies = [
 
 [[package]]
 name = "jynuu-protocol"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -2517,7 +2517,7 @@ dependencies = [
 
 [[package]]
 name = "jynuu-store"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "chrono",
  "jynuu-core",
